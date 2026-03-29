@@ -104,6 +104,15 @@ export default function ProfileScreen() {
             <Ionicons name="chevron-forward" size={24} color="#666" />
           </TouchableOpacity>
 
+          <TouchableOpacity 
+            style={styles.menuItem}
+            onPress={() => router.push('/gifts/dashboard')}
+          >
+            <Ionicons name="gift-outline" size={24} color="#FFF" />
+            <Text style={styles.menuText}>Gift Earnings</Text>
+            <Ionicons name="chevron-forward" size={24} color="#666" />
+          </TouchableOpacity>
+
           <TouchableOpacity style={styles.menuItem}>
             <Ionicons name="settings-outline" size={24} color="#FFF" />
             <Text style={styles.menuText}>Settings</Text>
