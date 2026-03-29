@@ -1,10 +1,11 @@
 import { Stack } from 'expo-router';
-import { useEffect } from 'react';
+import React, { useEffect } from 'react';
 import { View, ActivityIndicator } from 'react-native';
 import { onAuthStateChanged } from 'firebase/auth';
 import { auth } from '../config/firebase';
 import { useAuthStore } from '../store/authStore';
 import api, { setAuthToken } from '../utils/api';
+import ErrorBoundary from '../components/ErrorBoundary';
 
 export default function RootLayout() {
   const { setUser, setToken, setLoading } = useAuthStore();
@@ -40,11 +41,13 @@ export default function RootLayout() {
   }, []);
 
   return (
-    <Stack screenOptions={{ headerShown: false }}>
-      <Stack.Screen name="index" />
-      <Stack.Screen name="auth/register" />
-      <Stack.Screen name="(tabs)" />
-      <Stack.Screen name="admin" />
-    </Stack>
+    <ErrorBoundary>
+      <Stack screenOptions={{ headerShown: false }}>
+        <Stack.Screen name="index" />
+        <Stack.Screen name="auth/register" />
+        <Stack.Screen name="(tabs)" />
+        <Stack.Screen name="admin" />
+      </Stack>
+    </ErrorBoundary>
   );
 }

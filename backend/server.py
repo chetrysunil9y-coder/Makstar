@@ -111,6 +111,51 @@ class FollowUser(BaseModel):
 # Initialize Owner Account and App Settings
 @app.on_event("startup")
 async def startup_event():
+    # ==================== DATABASE INDEXES (Production Performance) ====================
+    # Users collection indexes
+    users_collection.create_index("email", unique=True, sparse=True)
+    users_collection.create_index("firebase_uid", unique=True, sparse=True)
+    users_collection.create_index("role")
+    users_collection.create_index("is_monetized")
+    users_collection.create_index("is_banned")
+    users_collection.create_index("created_at")
+    
+    # Videos collection indexes
+    videos_collection.create_index("user_id")
+    videos_collection.create_index("created_at")
+    videos_collection.create_index([("views_count", -1)])
+    videos_collection.create_index([("ad_revenue", -1)])
+    videos_collection.create_index([("ad_impressions", -1)])
+    
+    # Wallet transactions indexes
+    wallet_transactions_collection.create_index("user_id")
+    wallet_transactions_collection.create_index("type")
+    wallet_transactions_collection.create_index("status")
+    wallet_transactions_collection.create_index("created_at")
+    
+    # Gift transactions indexes
+    gift_transactions_collection.create_index("from_user_id")
+    gift_transactions_collection.create_index("to_user_id")
+    gift_transactions_collection.create_index("created_at")
+    
+    # Monetization requests indexes
+    monetization_requests_collection.create_index("user_id")
+    monetization_requests_collection.create_index("status")
+    
+    # Withdrawal requests indexes
+    withdrawal_requests_collection.create_index("user_id")
+    withdrawal_requests_collection.create_index("status")
+    withdrawal_requests_collection.create_index("is_flagged")
+    
+    # Ad events indexes
+    ad_events_collection.create_index("event_type")
+    ad_events_collection.create_index("ad_type")
+    ad_events_collection.create_index("screen")
+    ad_events_collection.create_index("created_at")
+    ad_events_collection.create_index([("created_at", -1), ("event_type", 1)])
+    
+    print("✅ Database indexes created")
+
     # Create owner account if doesn't exist
     owner = users_collection.find_one({"role": "owner"})
     if not owner:
@@ -164,7 +209,33 @@ async def startup_event():
 # Health Check
 @app.get("/api/health")
 async def health_check():
-    return {"status": "healthy", "service": "Makstar API"}
+    """Enhanced health check with system diagnostics"""
+    try:
+        # Test MongoDB connection
+        db_status = "connected"
+        try:
+            client.admin.command('ping')
+        except Exception:
+            db_status = "disconnected"
+        
+        return {
+            "status": "healthy",
+            "service": "Makstar API",
+            "version": "1.0.0",
+            "database": db_status,
+            "collections": {
+                "users": users_collection.count_documents({}),
+                "videos": videos_collection.count_documents({}),
+                "gifts": gifts_collection.count_documents({}),
+                "ad_events": ad_events_collection.count_documents({}),
+            },
+            "features": {
+                "razorpay": bool(RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET and RAZORPAY_KEY_ID != "rzp_test_placeholder"),
+                "admob_configured": True,
+            }
+        }
+    except Exception as e:
+        return {"status": "degraded", "service": "Makstar API", "error": str(e)}
 
 # ==================== AUTHENTICATION ENDPOINTS ====================
 
