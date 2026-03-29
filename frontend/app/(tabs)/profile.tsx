@@ -94,7 +94,10 @@ export default function ProfileScreen() {
             <Ionicons name="chevron-forward" size={24} color="#666" />
           </TouchableOpacity>
 
-          <TouchableOpacity style={styles.menuItem}>
+          <TouchableOpacity 
+            style={styles.menuItem}
+            onPress={() => router.push('/wallet')}
+          >
             <Ionicons name="wallet-outline" size={24} color="#FFF" />
             <Text style={styles.menuText}>Wallet</Text>
             <Text style={styles.walletBalance}>₹{user.walletBalance || 0}</Text>

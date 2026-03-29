@@ -164,6 +164,15 @@ export default function AdminDashboard() {
             <Ionicons name="chevron-forward" size={24} color="#666" />
           </TouchableOpacity>
 
+          <TouchableOpacity 
+            style={styles.menuItem}
+            onPress={() => router.push('/admin/withdrawals')}
+          >
+            <Ionicons name="wallet-outline" size={24} color="#FFF" />
+            <Text style={styles.menuText}>Withdrawal Requests</Text>
+            <Ionicons name="chevron-forward" size={24} color="#666" />
+          </TouchableOpacity>
+
           <TouchableOpacity style={styles.menuItem}>
             <Ionicons name="gift-outline" size={24} color="#FFF" />
             <Text style={styles.menuText}>Manage Gifts</Text>
