@@ -2,8 +2,9 @@ import { Platform } from 'react-native';
 
 // AdMob Configuration
 export const AD_CONFIG = {
-  // App ID (used in app.json for native builds)
-  appId: 'ca-app-pub-6218532489300827~XXXXXXXX',
+  // App ID (used in app.json plugin for native builds)
+  androidAppId: 'ca-app-pub-6218532489300827~6218532489',
+  iosAppId: 'ca-app-pub-6218532489300827~6218532489',
 
   // Ad Unit IDs - Production
   production: {

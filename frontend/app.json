@@ -48,7 +48,15 @@
       "bundler": "metro"
     },
     "plugins": [
-      "expo-router"
+      "expo-router",
+      [
+        "react-native-google-mobile-ads",
+        {
+          "androidAppId": "ca-app-pub-6218532489300827~6218532489",
+          "iosAppId": "ca-app-pub-6218532489300827~6218532489",
+          "userTrackingUsageDescription": "Show relevant ads based on your interests"
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true

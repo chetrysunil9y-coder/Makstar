@@ -1,11 +1,27 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Modal, Animated, Dimensions } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Modal, Animated, Dimensions, Platform } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import api from '../../utils/api';
 import { useAuthStore } from '../../store/authStore';
-import AD_CONFIG from './AdConfig';
+import AD_CONFIG, { getAdUnitId } from './AdConfig';
 
-const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
+const { width: SCREEN_WIDTH } = Dimensions.get('window');
+
+// Conditionally import native AdMob SDK
+let NativeInterstitialAd: any = null;
+let AdEventType: any = null;
+let TestIds: any = null;
+
+if (Platform.OS !== 'web') {
+  try {
+    const admob = require('react-native-google-mobile-ads');
+    NativeInterstitialAd = admob.InterstitialAd;
+    AdEventType = admob.AdEventType;
+    TestIds = admob.TestIds;
+  } catch (e) {
+    console.log('AdMob Interstitial SDK not available, using simulated ads');
+  }
+}
 
 interface InterstitialAdProps {
   visible: boolean;
@@ -46,31 +62,80 @@ export default function InterstitialAd({ visible, onClose, screen, videoId }: In
   const [adIndex] = useState(Math.floor(Math.random() * INTERSTITIAL_ADS.length));
   const [countdown, setCountdown] = useState(5);
   const [canClose, setCanClose] = useState(false);
+  const [nativeAdLoaded, setNativeAdLoaded] = useState(false);
+  const [useSimulated, setUseSimulated] = useState(Platform.OS === 'web' || !NativeInterstitialAd);
   const scaleAnim = useRef(new Animated.Value(0.8)).current;
   const opacityAnim = useRef(new Animated.Value(0)).current;
+  const nativeAdRef = useRef<any>(null);
 
   const currentAd = INTERSTITIAL_ADS[adIndex];
+  const isNative = Platform.OS !== 'web' && NativeInterstitialAd && !useSimulated;
 
+  // Pre-load native interstitial
   useEffect(() => {
-    if (visible) {
-      // Track impression
+    if (isNative && !nativeAdRef.current) {
+      const adUnitId = AD_CONFIG.useTestAds
+        ? TestIds?.INTERSTITIAL || getAdUnitId('interstitial')
+        : getAdUnitId('interstitial');
+
+      const interstitial = NativeInterstitialAd.createForAdRequest(adUnitId, {
+        requestNonPersonalizedAdsOnly: true,
+      });
+
+      const unsubLoaded = interstitial.addAdEventListener(AdEventType.LOADED, () => {
+        setNativeAdLoaded(true);
+      });
+
+      const unsubClosed = interstitial.addAdEventListener(AdEventType.CLOSED, () => {
+        trackAdEvent('close');
+        onClose();
+        // Reload for next time
+        interstitial.load();
+        setNativeAdLoaded(false);
+      });
+
+      const unsubOpened = interstitial.addAdEventListener(AdEventType.OPENED, () => {
+        trackAdEvent('impression');
+      });
+
+      const unsubClicked = interstitial.addAdEventListener(AdEventType.CLICKED, () => {
+        trackAdEvent('click');
+      });
+
+      const unsubError = interstitial.addAdEventListener(AdEventType.ERROR, (error: any) => {
+        console.log('Interstitial ad error:', error);
+        setUseSimulated(true);
+      });
+
+      interstitial.load();
+      nativeAdRef.current = interstitial;
+
+      return () => {
+        unsubLoaded();
+        unsubClosed();
+        unsubOpened();
+        unsubClicked();
+        unsubError();
+      };
+    }
+  }, [isNative]);
+
+  // Show native ad when visible and loaded
+  useEffect(() => {
+    if (visible && isNative && nativeAdLoaded && nativeAdRef.current) {
+      nativeAdRef.current.show();
+      return;
+    }
+
+    if (visible && !isNative) {
+      // Show simulated ad
       trackAdEvent('impression');
 
-      // Animate in
       Animated.parallel([
-        Animated.spring(scaleAnim, {
-          toValue: 1,
-          friction: 6,
-          useNativeDriver: true,
-        }),
-        Animated.timing(opacityAnim, {
-          toValue: 1,
-          duration: 300,
-          useNativeDriver: true,
-        }),
+        Animated.spring(scaleAnim, { toValue: 1, friction: 6, useNativeDriver: true }),
+        Animated.timing(opacityAnim, { toValue: 1, duration: 300, useNativeDriver: true }),
       ]).start();
 
-      // Countdown timer
       setCountdown(5);
       setCanClose(false);
       const interval = setInterval(() => {
@@ -86,15 +151,15 @@ export default function InterstitialAd({ visible, onClose, screen, videoId }: In
 
       return () => clearInterval(interval);
     }
-  }, [visible]);
+  }, [visible, nativeAdLoaded]);
 
   const trackAdEvent = async (eventType: string) => {
     try {
       await api.post('/api/ads/track-event', {
         ad_type: 'interstitial',
-        ad_unit_id: AD_CONFIG.production.interstitial,
+        ad_unit_id: getAdUnitId('interstitial'),
         event_type: eventType,
-        screen: screen,
+        screen,
         video_id: videoId || null,
         firebase_uid: user?.firebaseUid || null,
       });
@@ -107,16 +172,8 @@ export default function InterstitialAd({ visible, onClose, screen, videoId }: In
     if (!canClose) return;
     trackAdEvent('close');
     Animated.parallel([
-      Animated.timing(scaleAnim, {
-        toValue: 0.8,
-        duration: 200,
-        useNativeDriver: true,
-      }),
-      Animated.timing(opacityAnim, {
-        toValue: 0,
-        duration: 200,
-        useNativeDriver: true,
-      }),
+      Animated.timing(scaleAnim, { toValue: 0.8, duration: 200, useNativeDriver: true }),
+      Animated.timing(opacityAnim, { toValue: 0, duration: 200, useNativeDriver: true }),
     ]).start(() => onClose());
   };
 
@@ -125,25 +182,16 @@ export default function InterstitialAd({ visible, onClose, screen, videoId }: In
     onClose();
   };
 
+  // Native ad is handled by the SDK modal, no need to render anything
+  if (isNative) return null;
+
+  // Simulated ad fallback
   if (!visible) return null;
 
   return (
-    <Modal
-      transparent
-      visible={visible}
-      animationType="none"
-      statusBarTranslucent
-    >
+    <Modal transparent visible={visible} animationType="none" statusBarTranslucent>
       <View style={styles.overlay}>
-        <Animated.View
-          style={[
-            styles.container,
-            {
-              transform: [{ scale: scaleAnim }],
-              opacity: opacityAnim,
-            },
-          ]}
-        >
+        <Animated.View style={[styles.container, { transform: [{ scale: scaleAnim }], opacity: opacityAnim }]}>
           {/* Close Button / Countdown */}
           <View style={styles.topBar}>
             <View style={styles.adBadge}>

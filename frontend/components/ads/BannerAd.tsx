@@ -1,16 +1,32 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Animated, Linking, Platform } from 'react-native';
+import React, { useState, useRef, useEffect } from 'react';
+import { View, Text, StyleSheet, TouchableOpacity, Platform, Animated } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import api from '../../utils/api';
 import { useAuthStore } from '../../store/authStore';
-import AD_CONFIG from './AdConfig';
+import AD_CONFIG, { getAdUnitId } from './AdConfig';
 
-interface BannerAdProps {
+// Conditionally import native AdMob SDK
+let NativeBannerAd: any = null;
+let BannerAdSize: any = null;
+let TestIds: any = null;
+
+if (Platform.OS !== 'web') {
+  try {
+    const admob = require('react-native-google-mobile-ads');
+    NativeBannerAd = admob.BannerAd;
+    BannerAdSize = admob.BannerAdSize;
+    TestIds = admob.TestIds;
+  } catch (e) {
+    console.log('AdMob SDK not available, using simulated ads');
+  }
+}
+
+interface NativeAdBannerProps {
   screen: string;
   style?: object;
 }
 
-// Simulated ad creatives for development
+// Simulated ad creatives for web/fallback
 const AD_CREATIVES = [
   {
     title: 'Upgrade Your Skills',
@@ -46,66 +62,55 @@ const AD_CREATIVES = [
   },
 ];
 
-export default function BannerAd({ screen, style }: BannerAdProps) {
+export default function BannerAd({ screen, style }: NativeAdBannerProps) {
   const { user } = useAuthStore();
-  const [adIndex, setAdIndex] = useState(0);
   const [isVisible, setIsVisible] = useState(true);
-  const [impressionTracked, setImpressionTracked] = useState(false);
+  const [adIndex, setAdIndex] = useState(0);
+  const [nativeAdError, setNativeAdError] = useState(false);
   const fadeAnim = useRef(new Animated.Value(0)).current;
+  const [impressionTracked, setImpressionTracked] = useState(false);
 
   const currentAd = AD_CREATIVES[adIndex % AD_CREATIVES.length];
+  const isNative = Platform.OS !== 'web' && NativeBannerAd && !nativeAdError;
 
   useEffect(() => {
-    // Fade in animation
     Animated.timing(fadeAnim, {
       toValue: 1,
       duration: 500,
       useNativeDriver: true,
     }).start();
 
-    // Track impression
     if (!impressionTracked) {
       trackAdEvent('impression');
       setImpressionTracked(true);
     }
 
-    // Rotate ads periodically
-    const interval = setInterval(() => {
-      Animated.sequence([
-        Animated.timing(fadeAnim, {
-          toValue: 0,
-          duration: 200,
-          useNativeDriver: true,
-        }),
-        Animated.timing(fadeAnim, {
-          toValue: 1,
-          duration: 300,
-          useNativeDriver: true,
-        }),
-      ]).start();
-      setAdIndex(prev => prev + 1);
-      trackAdEvent('impression');
-    }, AD_CONFIG.bannerRefreshInterval);
-
-    return () => clearInterval(interval);
-  }, []);
+    // Rotate simulated ads
+    if (!isNative) {
+      const interval = setInterval(() => {
+        Animated.sequence([
+          Animated.timing(fadeAnim, { toValue: 0, duration: 200, useNativeDriver: true }),
+          Animated.timing(fadeAnim, { toValue: 1, duration: 300, useNativeDriver: true }),
+        ]).start();
+        setAdIndex(prev => prev + 1);
+        trackAdEvent('impression');
+      }, AD_CONFIG.bannerRefreshInterval);
+      return () => clearInterval(interval);
+    }
+  }, [isNative]);
 
   const trackAdEvent = async (eventType: string) => {
     try {
       await api.post('/api/ads/track-event', {
         ad_type: 'banner',
-        ad_unit_id: AD_CONFIG.production.banner,
+        ad_unit_id: getAdUnitId('banner'),
         event_type: eventType,
-        screen: screen,
+        screen,
         firebase_uid: user?.firebaseUid || null,
       });
     } catch (error) {
-      // Silent fail for ad tracking
+      // Silent fail
     }
-  };
-
-  const handleAdClick = () => {
-    trackAdEvent('click');
   };
 
   const handleClose = () => {
@@ -113,8 +118,44 @@ export default function BannerAd({ screen, style }: BannerAdProps) {
     setIsVisible(false);
   };
 
+  const handleAdClick = () => {
+    trackAdEvent('click');
+  };
+
   if (!isVisible) return null;
 
+  // ======= NATIVE ADMOB BANNER =======
+  if (isNative) {
+    const adUnitId = AD_CONFIG.useTestAds
+      ? TestIds?.BANNER || getAdUnitId('banner')
+      : getAdUnitId('banner');
+
+    return (
+      <Animated.View style={[styles.nativeContainer, { opacity: fadeAnim }, style]}>
+        <View style={styles.nativeHeader}>
+          <View style={styles.adLabel}>
+            <Text style={styles.adLabelText}>Ad</Text>
+          </View>
+          <TouchableOpacity style={styles.closeButton} onPress={handleClose}>
+            <Ionicons name="close" size={14} color="#999" />
+          </TouchableOpacity>
+        </View>
+        <NativeBannerAd
+          unitId={adUnitId}
+          size={BannerAdSize.ANCHORED_ADAPTIVE_BANNER}
+          requestOptions={{ requestNonPersonalizedAdsOnly: true }}
+          onAdLoaded={() => trackAdEvent('impression')}
+          onAdFailedToLoad={(error: any) => {
+            console.log('Banner ad failed:', error);
+            setNativeAdError(true);
+          }}
+          onAdOpened={() => trackAdEvent('click')}
+        />
+      </Animated.View>
+    );
+  }
+
+  // ======= SIMULATED BANNER (Web/Fallback) =======
   return (
     <Animated.View style={[styles.container, { opacity: fadeAnim }, style]}>
       <TouchableOpacity
@@ -125,7 +166,6 @@ export default function BannerAd({ screen, style }: BannerAdProps) {
         <View style={styles.adLabel}>
           <Text style={styles.adLabelText}>Ad</Text>
         </View>
-
         <View style={styles.adBody}>
           <View style={[styles.iconContainer, { backgroundColor: currentAd.accentColor + '30' }]}>
             <Ionicons name={currentAd.icon} size={24} color={currentAd.accentColor} />
@@ -138,7 +178,6 @@ export default function BannerAd({ screen, style }: BannerAdProps) {
             <Text style={styles.ctaText}>{currentAd.cta}</Text>
           </View>
         </View>
-
         <TouchableOpacity style={styles.closeButton} onPress={handleClose}>
           <Ionicons name="close" size={14} color="#999" />
         </TouchableOpacity>
@@ -148,6 +187,22 @@ export default function BannerAd({ screen, style }: BannerAdProps) {
 }
 
 const styles = StyleSheet.create({
+  nativeContainer: {
+    marginHorizontal: 16,
+    marginVertical: 8,
+    borderRadius: 12,
+    overflow: 'hidden',
+    backgroundColor: '#111',
+    borderWidth: 1,
+    borderColor: '#333',
+  },
+  nativeHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+  },
   container: {
     marginHorizontal: 16,
     marginVertical: 8,
@@ -165,14 +220,11 @@ const styles = StyleSheet.create({
     position: 'relative',
   },
   adLabel: {
-    position: 'absolute',
-    top: 4,
-    left: 8,
     backgroundColor: 'rgba(255,255,255,0.2)',
     paddingHorizontal: 6,
     paddingVertical: 1,
     borderRadius: 4,
-    zIndex: 1,
+    alignSelf: 'flex-start',
   },
   adLabelText: {
     color: '#FFF',
