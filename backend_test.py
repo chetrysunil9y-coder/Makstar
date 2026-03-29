@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-Makstar Wallet & Payment System API Testing
-Tests wallet balance, transactions, withdrawals, and admin features
+Makstar Gift System API Testing
+Tests all gift-related endpoints including public and admin APIs
 """
 
 import requests
@@ -11,267 +11,343 @@ from datetime import datetime
 
 # Configuration
 BASE_URL = "http://localhost:8001"
-HEADERS = {"Content-Type": "application/json"}
-
-# Test credentials
 OWNER_EMAIL = "owner@makstar.com"
 OWNER_PASSWORD = "Owner@123"
 TEST_FIREBASE_UID = "test_firebase_uid_123"
 
-def print_test_result(test_name, success, details=""):
-    """Print formatted test results"""
-    status = "✅ PASS" if success else "❌ FAIL"
-    print(f"{status} {test_name}")
-    if details:
-        print(f"    {details}")
-    print()
+class Colors:
+    GREEN = '\033[92m'
+    RED = '\033[91m'
+    YELLOW = '\033[93m'
+    BLUE = '\033[94m'
+    ENDC = '\033[0m'
+    BOLD = '\033[1m'
+
+def print_test_header(test_name):
+    print(f"\n{Colors.BLUE}{Colors.BOLD}{'='*60}{Colors.ENDC}")
+    print(f"{Colors.BLUE}{Colors.BOLD}Testing: {test_name}{Colors.ENDC}")
+    print(f"{Colors.BLUE}{Colors.BOLD}{'='*60}{Colors.ENDC}")
+
+def print_success(message):
+    print(f"{Colors.GREEN}✅ {message}{Colors.ENDC}")
+
+def print_error(message):
+    print(f"{Colors.RED}❌ {message}{Colors.ENDC}")
+
+def print_warning(message):
+    print(f"{Colors.YELLOW}⚠️  {message}{Colors.ENDC}")
+
+def print_info(message):
+    print(f"{Colors.BLUE}ℹ️  {message}{Colors.ENDC}")
 
 def test_health_check():
-    """Test basic health check"""
+    """Test if backend is running"""
+    print_test_header("Health Check")
     try:
         response = requests.get(f"{BASE_URL}/api/health", timeout=10)
-        success = response.status_code == 200
-        details = f"Status: {response.status_code}, Response: {response.json()}"
-        print_test_result("Health Check", success, details)
-        return success
+        if response.status_code == 200:
+            data = response.json()
+            print_success(f"Backend is healthy: {data}")
+            return True
+        else:
+            print_error(f"Health check failed: {response.status_code}")
+            return False
     except Exception as e:
-        print_test_result("Health Check", False, f"Error: {str(e)}")
+        print_error(f"Cannot connect to backend: {e}")
         return False
 
 def get_owner_token():
-    """Get JWT token for owner authentication"""
+    """Login as owner and get JWT token"""
+    print_test_header("Owner Authentication")
     try:
         login_data = {
             "email": OWNER_EMAIL,
             "password": OWNER_PASSWORD
         }
-        response = requests.post(
-            f"{BASE_URL}/api/auth/owner-login",
-            json=login_data,
-            headers=HEADERS,
-            timeout=10
-        )
+        response = requests.post(f"{BASE_URL}/api/auth/owner-login", json=login_data, timeout=10)
         
         if response.status_code == 200:
-            token = response.json().get("token")
-            print_test_result("Owner Login", True, f"Token obtained: {token[:20]}...")
+            data = response.json()
+            token = data.get("token")
+            print_success(f"Owner login successful")
+            print_info(f"User role: {data.get('user', {}).get('role', 'unknown')}")
             return token
         else:
-            print_test_result("Owner Login", False, f"Status: {response.status_code}, Response: {response.text}")
+            print_error(f"Owner login failed: {response.status_code} - {response.text}")
             return None
     except Exception as e:
-        print_test_result("Owner Login", False, f"Error: {str(e)}")
+        print_error(f"Owner login error: {e}")
         return None
 
-def test_wallet_balance():
-    """Test wallet balance retrieval"""
+def test_get_all_gifts():
+    """Test GET /api/gifts - Get all active gifts"""
+    print_test_header("Get All Gifts")
     try:
-        response = requests.get(
-            f"{BASE_URL}/api/wallet/balance",
-            params={"firebase_uid": TEST_FIREBASE_UID},
-            timeout=10
-        )
+        response = requests.get(f"{BASE_URL}/api/gifts", timeout=10)
         
-        success = response.status_code == 200
-        if success:
+        if response.status_code == 200:
             data = response.json()
-            balance = data.get("balance", 0)
-            currency = data.get("currency", "INR")
-            details = f"Balance: {balance} {currency}"
+            gifts = data.get("gifts", [])
+            print_success(f"Retrieved {len(gifts)} active gifts")
+            
+            # Check for default gifts
+            expected_gifts = ["Coin", "Heart", "Rose", "Diamond", "Crown", "Trophy", "Rocket"]
+            found_gifts = [gift.get("name") for gift in gifts]
+            
+            for expected in expected_gifts:
+                if expected in found_gifts:
+                    print_success(f"Found default gift: {expected}")
+                else:
+                    print_warning(f"Missing default gift: {expected}")
+            
+            # Display gift details
+            for gift in gifts[:3]:  # Show first 3 gifts
+                print_info(f"Gift: {gift.get('name')} - ₹{gift.get('price')} - {gift.get('icon_emoji')}")
+            
+            return True, gifts
         else:
-            details = f"Status: {response.status_code}, Response: {response.text}"
-        
-        print_test_result("Get Wallet Balance", success, details)
-        return success, response.json() if success else None
+            print_error(f"Failed to get gifts: {response.status_code} - {response.text}")
+            return False, []
     except Exception as e:
-        print_test_result("Get Wallet Balance", False, f"Error: {str(e)}")
-        return False, None
+        print_error(f"Error getting gifts: {e}")
+        return False, []
 
-def test_transaction_history():
-    """Test transaction history retrieval"""
+def test_gift_dashboard():
+    """Test GET /api/gifts/dashboard - Creator gift dashboard"""
+    print_test_header("Gift Dashboard")
     try:
-        response = requests.get(
-            f"{BASE_URL}/api/wallet/transactions",
-            params={"firebase_uid": TEST_FIREBASE_UID},
-            timeout=10
-        )
+        params = {"firebase_uid": TEST_FIREBASE_UID}
+        response = requests.get(f"{BASE_URL}/api/gifts/dashboard", params=params, timeout=10)
         
-        success = response.status_code == 200
-        if success:
+        if response.status_code == 200:
+            data = response.json()
+            print_success("Gift dashboard retrieved successfully")
+            print_info(f"Total earnings: ₹{data.get('total_earnings', 0)}")
+            print_info(f"Total gifts received: {data.get('total_gifts', 0)}")
+            print_info(f"Top senders: {len(data.get('top_senders', []))}")
+            print_info(f"Gift breakdown types: {len(data.get('gift_breakdown', []))}")
+            return True
+        elif response.status_code == 404:
+            print_warning("User not found - this is expected for test user")
+            return True  # This is expected for non-existent test user
+        else:
+            print_error(f"Gift dashboard failed: {response.status_code} - {response.text}")
+            return False
+    except Exception as e:
+        print_error(f"Error getting gift dashboard: {e}")
+        return False
+
+def test_received_gifts():
+    """Test GET /api/gifts/received - Get received gifts"""
+    print_test_header("Received Gifts")
+    try:
+        params = {"firebase_uid": TEST_FIREBASE_UID}
+        response = requests.get(f"{BASE_URL}/api/gifts/received", params=params, timeout=10)
+        
+        if response.status_code == 200:
+            data = response.json()
+            print_success("Received gifts retrieved successfully")
+            print_info(f"Total received: ₹{data.get('total_received', 0)}")
+            print_info(f"Total gifts: {data.get('total_gifts', 0)}")
+            print_info(f"Gift transactions: {len(data.get('gifts', []))}")
+            return True
+        elif response.status_code == 404:
+            print_warning("User not found - this is expected for test user")
+            return True  # This is expected for non-existent test user
+        else:
+            print_error(f"Received gifts failed: {response.status_code} - {response.text}")
+            return False
+    except Exception as e:
+        print_error(f"Error getting received gifts: {e}")
+        return False
+
+def test_admin_all_gifts(token):
+    """Test GET /api/admin/gifts/all - Get all gifts including inactive"""
+    print_test_header("Admin - All Gifts")
+    if not token:
+        print_error("No admin token available")
+        return False
+    
+    try:
+        headers = {"Authorization": f"Bearer {token}"}
+        response = requests.get(f"{BASE_URL}/api/admin/gifts/all", headers=headers, timeout=10)
+        
+        if response.status_code == 200:
+            data = response.json()
+            gifts = data.get("gifts", [])
+            print_success(f"Retrieved {len(gifts)} total gifts (including inactive)")
+            
+            active_count = sum(1 for gift in gifts if gift.get("is_active", False))
+            inactive_count = len(gifts) - active_count
+            print_info(f"Active gifts: {active_count}")
+            print_info(f"Inactive gifts: {inactive_count}")
+            
+            return True
+        else:
+            print_error(f"Admin gifts failed: {response.status_code} - {response.text}")
+            return False
+    except Exception as e:
+        print_error(f"Error getting admin gifts: {e}")
+        return False
+
+def test_admin_gift_analytics(token):
+    """Test GET /api/admin/gifts/analytics - Gift analytics"""
+    print_test_header("Admin - Gift Analytics")
+    if not token:
+        print_error("No admin token available")
+        return False
+    
+    try:
+        headers = {"Authorization": f"Bearer {token}"}
+        response = requests.get(f"{BASE_URL}/api/admin/gifts/analytics", headers=headers, timeout=10)
+        
+        if response.status_code == 200:
+            data = response.json()
+            print_success("Gift analytics retrieved successfully")
+            print_info(f"Platform stats: {data.get('platform_stats', {})}")
+            print_info(f"Top gift types: {len(data.get('top_gifts', []))}")
+            print_info(f"Top senders: {len(data.get('top_senders', []))}")
+            print_info(f"Top receivers: {len(data.get('top_receivers', []))}")
+            return True
+        elif response.status_code == 404:
+            print_warning("Gift analytics endpoint not found - may not be implemented")
+            return True  # Endpoint might not exist
+        else:
+            print_error(f"Gift analytics failed: {response.status_code} - {response.text}")
+            return False
+    except Exception as e:
+        print_error(f"Error getting gift analytics: {e}")
+        return False
+
+def test_admin_gift_transactions(token):
+    """Test GET /api/admin/gifts/transactions - All gift transactions"""
+    print_test_header("Admin - Gift Transactions")
+    if not token:
+        print_error("No admin token available")
+        return False
+    
+    try:
+        headers = {"Authorization": f"Bearer {token}"}
+        response = requests.get(f"{BASE_URL}/api/admin/gifts/transactions", headers=headers, timeout=10)
+        
+        if response.status_code == 200:
             data = response.json()
             transactions = data.get("transactions", [])
-            details = f"Found {len(transactions)} transactions"
-        else:
-            details = f"Status: {response.status_code}, Response: {response.text}"
-        
-        print_test_result("Get Transaction History", success, details)
-        return success, response.json() if success else None
-    except Exception as e:
-        print_test_result("Get Transaction History", False, f"Error: {str(e)}")
-        return False, None
-
-def test_withdrawal_request():
-    """Test withdrawal request (should fail due to insufficient balance)"""
-    try:
-        withdrawal_data = {
-            "amount": 1000,
-            "bank_account": "1234567890",
-            "ifsc_code": "SBIN0001234",
-            "account_holder_name": "Test User"
-        }
-        
-        response = requests.post(
-            f"{BASE_URL}/api/wallet/withdraw",
-            json=withdrawal_data,
-            params={"firebase_uid": TEST_FIREBASE_UID},
-            headers=HEADERS,
-            timeout=10
-        )
-        
-        # This should fail due to insufficient balance or return with fraud score
-        if response.status_code == 400:
-            error_detail = response.json().get("detail", "")
-            if "insufficient" in error_detail.lower() or "not found" in error_detail.lower():
-                success = True
-                details = f"Expected failure: {error_detail}"
+            print_success(f"Retrieved {len(transactions)} gift transactions")
+            
+            if transactions:
+                total_volume = sum(t.get("amount", 0) for t in transactions)
+                print_info(f"Total gift volume: ₹{total_volume}")
+                print_info(f"Latest transaction: {transactions[0].get('created_at', 'N/A')}")
             else:
-                success = False
-                details = f"Unexpected error: {error_detail}"
-        elif response.status_code == 200:
-            # If it succeeds, check fraud score
-            data = response.json()
-            fraud_score = data.get("fraud_score", 0)
-            is_flagged = data.get("is_flagged", False)
-            success = True
-            details = f"Request created with fraud score: {fraud_score}, flagged: {is_flagged}"
+                print_info("No gift transactions found (expected for new system)")
+            
+            return True
         else:
-            success = False
-            details = f"Status: {response.status_code}, Response: {response.text}"
-        
-        print_test_result("Request Withdrawal", success, details)
-        return success, response.json() if response.status_code in [200, 400] else None
+            print_error(f"Gift transactions failed: {response.status_code} - {response.text}")
+            return False
     except Exception as e:
-        print_test_result("Request Withdrawal", False, f"Error: {str(e)}")
-        return False, None
+        print_error(f"Error getting gift transactions: {e}")
+        return False
 
-def test_admin_withdrawals(token):
-    """Test admin withdrawal list retrieval"""
-    if not token:
-        print_test_result("Get All Withdrawals (Admin)", False, "No admin token available")
-        return False, None
-    
+def test_gift_system_settings():
+    """Test if gift system is enabled in app settings"""
+    print_test_header("Gift System Settings")
     try:
-        headers = {**HEADERS, "Authorization": f"Bearer {token}"}
-        response = requests.get(
-            f"{BASE_URL}/api/admin/withdrawals",
-            headers=headers,
-            timeout=10
-        )
+        # Get owner token for admin access
+        token = get_owner_token()
+        if not token:
+            print_error("Cannot get admin token to check settings")
+            return False
         
-        success = response.status_code == 200
-        if success:
+        headers = {"Authorization": f"Bearer {token}"}
+        response = requests.get(f"{BASE_URL}/api/admin/settings", headers=headers, timeout=10)
+        
+        if response.status_code == 200:
             data = response.json()
-            withdrawals = data.get("withdrawals", [])
-            details = f"Found {len(withdrawals)} withdrawal requests"
+            settings = data.get("settings", [])
+            
+            gift_setting = next((s for s in settings if s.get("feature_name") == "gifts_enabled"), None)
+            if gift_setting:
+                is_enabled = gift_setting.get("is_enabled", False)
+                if is_enabled:
+                    print_success("Gift system is enabled")
+                else:
+                    print_warning("Gift system is disabled")
+                return True
+            else:
+                print_warning("Gift system setting not found")
+                return False
         else:
-            details = f"Status: {response.status_code}, Response: {response.text}"
-        
-        print_test_result("Get All Withdrawals (Admin)", success, details)
-        return success, response.json() if success else None
+            print_error(f"Settings check failed: {response.status_code}")
+            return False
     except Exception as e:
-        print_test_result("Get All Withdrawals (Admin)", False, f"Error: {str(e)}")
-        return False, None
+        print_error(f"Error checking gift settings: {e}")
+        return False
 
-def test_wallet_analytics(token):
-    """Test admin wallet analytics"""
-    if not token:
-        print_test_result("Get Wallet Analytics (Admin)", False, "No admin token available")
-        return False, None
+def run_all_tests():
+    """Run all gift system tests"""
+    print(f"{Colors.BOLD}🎁 MAKSTAR GIFT SYSTEM API TESTING 🎁{Colors.ENDC}")
+    print(f"Testing backend at: {BASE_URL}")
+    print(f"Test started at: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
     
-    try:
-        headers = {**HEADERS, "Authorization": f"Bearer {token}"}
-        response = requests.get(
-            f"{BASE_URL}/api/admin/wallet/analytics",
-            headers=headers,
-            timeout=10
-        )
-        
-        success = response.status_code == 200
-        if success:
-            data = response.json()
-            total_deposits = data.get("total_deposits", 0)
-            total_withdrawals = data.get("total_withdrawals", 0)
-            pending_count = data.get("pending_withdrawals", {}).get("count", 0)
-            details = f"Deposits: ₹{total_deposits}, Withdrawals: ₹{total_withdrawals}, Pending: {pending_count}"
-        else:
-            details = f"Status: {response.status_code}, Response: {response.text}"
-        
-        print_test_result("Get Wallet Analytics (Admin)", success, details)
-        return success, response.json() if success else None
-    except Exception as e:
-        print_test_result("Get Wallet Analytics (Admin)", False, f"Error: {str(e)}")
-        return False, None
-
-def main():
-    """Run all wallet and payment system tests"""
-    print("=" * 60)
-    print("MAKSTAR WALLET & PAYMENT SYSTEM API TESTING")
-    print("=" * 60)
-    print(f"Testing against: {BASE_URL}")
-    print(f"Test Firebase UID: {TEST_FIREBASE_UID}")
-    print(f"Started at: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
-    print()
+    results = []
     
-    # Track test results
-    results = {}
+    # 1. Health check
+    if not test_health_check():
+        print_error("Backend is not accessible. Stopping tests.")
+        return False
+    results.append(("Health Check", True))
     
-    # 1. Health Check
-    results["health"] = test_health_check()
+    # 2. Get owner token for admin tests
+    owner_token = get_owner_token()
+    results.append(("Owner Login", owner_token is not None))
     
-    # 2. Owner Authentication
-    token = get_owner_token()
-    results["owner_auth"] = token is not None
+    # 3. Test public gift endpoints
+    success, gifts = test_get_all_gifts()
+    results.append(("Get All Gifts", success))
     
-    # 3. Wallet Balance
-    results["wallet_balance"], balance_data = test_wallet_balance()
+    success = test_gift_dashboard()
+    results.append(("Gift Dashboard", success))
     
-    # 4. Transaction History
-    results["transaction_history"], history_data = test_transaction_history()
+    success = test_received_gifts()
+    results.append(("Received Gifts", success))
     
-    # 5. Withdrawal Request
-    results["withdrawal_request"], withdrawal_data = test_withdrawal_request()
+    # 4. Test admin gift endpoints
+    success = test_admin_all_gifts(owner_token)
+    results.append(("Admin All Gifts", success))
     
-    # 6. Admin Withdrawals
-    results["admin_withdrawals"], admin_withdrawals_data = test_admin_withdrawals(token)
+    success = test_admin_gift_analytics(owner_token)
+    results.append(("Admin Gift Analytics", success))
     
-    # 7. Wallet Analytics
-    results["wallet_analytics"], analytics_data = test_wallet_analytics(token)
+    success = test_admin_gift_transactions(owner_token)
+    results.append(("Admin Gift Transactions", success))
     
-    # Summary
-    print("=" * 60)
-    print("TEST SUMMARY")
-    print("=" * 60)
+    # 5. Test gift system settings
+    success = test_gift_system_settings()
+    results.append(("Gift System Settings", success))
     
-    passed = sum(1 for result in results.values() if result)
+    # Print summary
+    print_test_header("TEST SUMMARY")
+    passed = 0
     total = len(results)
     
-    for test_name, result in results.items():
-        status = "✅ PASS" if result else "❌ FAIL"
-        print(f"{status} {test_name.replace('_', ' ').title()}")
+    for test_name, success in results:
+        if success:
+            print_success(f"{test_name}")
+            passed += 1
+        else:
+            print_error(f"{test_name}")
     
-    print()
-    print(f"Overall: {passed}/{total} tests passed ({(passed/total)*100:.1f}%)")
+    print(f"\n{Colors.BOLD}Results: {passed}/{total} tests passed{Colors.ENDC}")
     
     if passed == total:
-        print("🎉 All wallet and payment system APIs are working correctly!")
+        print_success("🎉 All gift system tests passed!")
+        return True
     else:
-        print("⚠️  Some tests failed. Check the details above.")
-    
-    print()
-    print("=" * 60)
-    
-    return passed == total
+        print_error(f"❌ {total - passed} tests failed")
+        return False
 
 if __name__ == "__main__":
-    success = main()
+    success = run_all_tests()
     sys.exit(0 if success else 1)

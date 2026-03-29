@@ -1448,6 +1448,436 @@ async def get_wallet_analytics(current_user: dict = Depends(get_current_user)):
         "net_flow": round(total_deposits - total_withdrawals, 2)
     }
 
+# ==================== GIFT SYSTEM ENDPOINTS ====================
+
+class GiftCreate(BaseModel):
+    name: str
+    description: str
+    price: float
+    icon_emoji: str
+    category: str
+
+class GiftSend(BaseModel):
+    gift_id: str
+    to_user_id: str
+    video_id: Optional[str] = None
+
+# Initialize default gifts on startup
+@app.on_event("startup")
+async def create_default_gifts():
+    """Create default gifts if none exist"""
+    existing_gifts = gifts_collection.count_documents({})
+    if existing_gifts == 0:
+        default_gifts = [
+            {"name": "Coin", "description": "A shiny coin", "price": 10, "icon_emoji": "🪙", "category": "basic", "is_active": True},
+            {"name": "Heart", "description": "Show some love", "price": 25, "icon_emoji": "❤️", "category": "basic", "is_active": True},
+            {"name": "Rose", "description": "A beautiful rose", "price": 50, "icon_emoji": "🌹", "category": "romantic", "is_active": True},
+            {"name": "Diamond", "description": "Premium gift", "price": 100, "icon_emoji": "💎", "category": "premium", "is_active": True},
+            {"name": "Crown", "description": "Royal treatment", "price": 250, "icon_emoji": "👑", "category": "premium", "is_active": True},
+            {"name": "Trophy", "description": "You're a winner", "price": 500, "icon_emoji": "🏆", "category": "premium", "is_active": True},
+            {"name": "Rocket", "description": "To the moon!", "price": 1000, "icon_emoji": "🚀", "category": "premium", "is_active": True},
+        ]
+        
+        for gift in default_gifts:
+            gift["created_at"] = datetime.utcnow()
+            gift["created_by"] = "system"
+        
+        gifts_collection.insert_many(default_gifts)
+        print(f"✅ Created {len(default_gifts)} default gifts")
+
+@app.get("/api/gifts")
+async def get_all_gifts():
+    """Get all active gifts"""
+    gifts = list(gifts_collection.find({"is_active": True}).sort("price", 1))
+    for gift in gifts:
+        serialize_doc(gift)
+    return {"gifts": gifts}
+
+@app.post("/api/gifts/send")
+async def send_gift(gift_data: GiftSend, firebase_uid: str):
+    """Send gift to a creator"""
+    # Get sender
+    sender = users_collection.find_one({"firebase_uid": firebase_uid})
+    if not sender:
+        raise HTTPException(status_code=404, detail="Sender not found")
+    
+    # Get receiver
+    try:
+        receiver = users_collection.find_one({"_id": ObjectId(gift_data.to_user_id)})
+    except:
+        raise HTTPException(status_code=400, detail="Invalid receiver ID")
+    
+    if not receiver:
+        raise HTTPException(status_code=404, detail="Receiver not found")
+    
+    # Get gift
+    try:
+        gift = gifts_collection.find_one({"_id": ObjectId(gift_data.gift_id), "is_active": True})
+    except:
+        raise HTTPException(status_code=400, detail="Invalid gift ID")
+    
+    if not gift:
+        raise HTTPException(status_code=404, detail="Gift not found or inactive")
+    
+    # Check if gifts are enabled
+    gift_setting = app_settings_collection.find_one({"feature_name": "gifts_enabled"})
+    if gift_setting and not gift_setting.get("is_enabled"):
+        raise HTTPException(status_code=403, detail="Gifts are currently disabled")
+    
+    # Check sender's wallet balance
+    gift_price = gift.get("price", 0)
+    sender_balance = sender.get("wallet_balance", 0)
+    
+    if sender_balance < gift_price:
+        raise HTTPException(status_code=400, detail="Insufficient wallet balance")
+    
+    # Calculate revenue split (50/50)
+    creator_share = gift_price * 0.5
+    owner_share = gift_price * 0.5
+    
+    # Create gift transaction
+    gift_transaction = {
+        "gift_id": gift_data.gift_id,
+        "gift_name": gift.get("name"),
+        "gift_icon": gift.get("icon_emoji"),
+        "from_user_id": str(sender["_id"]),
+        "from_user_name": sender.get("name"),
+        "to_user_id": gift_data.to_user_id,
+        "to_user_name": receiver.get("name"),
+        "video_id": gift_data.video_id,
+        "amount": gift_price,
+        "creator_share": creator_share,
+        "owner_share": owner_share,
+        "created_at": datetime.utcnow()
+    }
+    
+    result = gift_transactions_collection.insert_one(gift_transaction)
+    
+    # Deduct from sender's wallet
+    users_collection.update_one(
+        {"_id": sender["_id"]},
+        {"$inc": {"wallet_balance": -gift_price}}
+    )
+    
+    # Add creator share to receiver's wallet
+    users_collection.update_one(
+        {"_id": receiver["_id"]},
+        {"$inc": {"wallet_balance": creator_share}}
+    )
+    
+    # Create wallet transactions
+    # Sender transaction (debit)
+    wallet_transactions_collection.insert_one({
+        "user_id": str(sender["_id"]),
+        "firebase_uid": firebase_uid,
+        "type": "gift_sent",
+        "amount": -gift_price,
+        "status": "completed",
+        "gift_transaction_id": str(result.inserted_id),
+        "description": f"Sent {gift.get('name')} to {receiver.get('name')}",
+        "created_at": datetime.utcnow(),
+        "completed_at": datetime.utcnow()
+    })
+    
+    # Receiver transaction (credit)
+    wallet_transactions_collection.insert_one({
+        "user_id": gift_data.to_user_id,
+        "firebase_uid": receiver.get("firebase_uid"),
+        "type": "gift_received",
+        "amount": creator_share,
+        "status": "completed",
+        "gift_transaction_id": str(result.inserted_id),
+        "description": f"Received {gift.get('name')} from {sender.get('name')}",
+        "created_at": datetime.utcnow(),
+        "completed_at": datetime.utcnow()
+    })
+    
+    return {
+        "message": "Gift sent successfully",
+        "transaction_id": str(result.inserted_id),
+        "creator_received": round(creator_share, 2),
+        "new_balance": round(sender_balance - gift_price, 2)
+    }
+
+@app.get("/api/gifts/received")
+async def get_received_gifts(firebase_uid: str):
+    """Get gifts received by user"""
+    user = users_collection.find_one({"firebase_uid": firebase_uid})
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    
+    gifts = list(gift_transactions_collection.find(
+        {"to_user_id": str(user["_id"])}
+    ).sort("created_at", -1))
+    
+    for gift in gifts:
+        serialize_doc(gift)
+    
+    # Calculate totals
+    total_received = sum([g.get("creator_share", 0) for g in gifts])
+    
+    return {
+        "gifts": gifts,
+        "total_received": round(total_received, 2),
+        "total_gifts": len(gifts)
+    }
+
+@app.get("/api/gifts/sent")
+async def get_sent_gifts(firebase_uid: str):
+    """Get gifts sent by user"""
+    user = users_collection.find_one({"firebase_uid": firebase_uid})
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    
+    gifts = list(gift_transactions_collection.find(
+        {"from_user_id": str(user["_id"])}
+    ).sort("created_at", -1))
+    
+    for gift in gifts:
+        serialize_doc(gift)
+    
+    # Calculate totals
+    total_spent = sum([g.get("amount", 0) for g in gifts])
+    
+    return {
+        "gifts": gifts,
+        "total_spent": round(total_spent, 2),
+        "total_gifts": len(gifts)
+    }
+
+@app.get("/api/gifts/dashboard")
+async def get_gift_dashboard(firebase_uid: str):
+    """Get creator's gift earnings dashboard"""
+    user = users_collection.find_one({"firebase_uid": firebase_uid})
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    
+    # Get all gifts received
+    received_gifts = list(gift_transactions_collection.find(
+        {"to_user_id": str(user["_id"])}
+    ).sort("created_at", -1))
+    
+    # Calculate totals
+    total_earnings = sum([g.get("creator_share", 0) for g in received_gifts])
+    total_gifts = len(received_gifts)
+    
+    # Get top senders
+    sender_totals = {}
+    for gift in received_gifts:
+        sender_id = gift.get("from_user_id")
+        if sender_id not in sender_totals:
+            sender_totals[sender_id] = {
+                "user_id": sender_id,
+                "user_name": gift.get("from_user_name"),
+                "total_amount": 0,
+                "gift_count": 0
+            }
+        sender_totals[sender_id]["total_amount"] += gift.get("creator_share", 0)
+        sender_totals[sender_id]["gift_count"] += 1
+    
+    top_senders = sorted(sender_totals.values(), key=lambda x: x["total_amount"], reverse=True)[:10]
+    
+    # Get gift breakdown by type
+    gift_breakdown = {}
+    for gift in received_gifts:
+        gift_name = gift.get("gift_name")
+        if gift_name not in gift_breakdown:
+            gift_breakdown[gift_name] = {
+                "name": gift_name,
+                "icon": gift.get("gift_icon"),
+                "count": 0,
+                "total": 0
+            }
+        gift_breakdown[gift_name]["count"] += 1
+        gift_breakdown[gift_name]["total"] += gift.get("creator_share", 0)
+    
+    gift_breakdown_list = sorted(gift_breakdown.values(), key=lambda x: x["total"], reverse=True)
+    
+    return {
+        "total_earnings": round(total_earnings, 2),
+        "total_gifts": total_gifts,
+        "top_senders": top_senders,
+        "gift_breakdown": gift_breakdown_list,
+        "recent_gifts": [serialize_doc(g) for g in received_gifts[:20]]
+    }
+
+# ==================== ADMIN GIFT ENDPOINTS ====================
+
+@app.post("/api/admin/gifts")
+async def create_gift(gift_data: GiftCreate, current_user: dict = Depends(get_current_user)):
+    """Create a new gift"""
+    new_gift = {
+        "name": gift_data.name,
+        "description": gift_data.description,
+        "price": gift_data.price,
+        "icon_emoji": gift_data.icon_emoji,
+        "category": gift_data.category,
+        "is_active": True,
+        "created_by": current_user.get("user_id", "admin"),
+        "created_at": datetime.utcnow()
+    }
+    
+    result = gifts_collection.insert_one(new_gift)
+    new_gift["_id"] = str(result.inserted_id)
+    
+    return {"message": "Gift created successfully", "gift": serialize_doc(new_gift)}
+
+@app.put("/api/admin/gifts/{gift_id}")
+async def update_gift(
+    gift_id: str,
+    gift_data: GiftCreate,
+    current_user: dict = Depends(get_current_user)
+):
+    """Update a gift"""
+    try:
+        result = gifts_collection.update_one(
+            {"_id": ObjectId(gift_id)},
+            {"$set": {
+                "name": gift_data.name,
+                "description": gift_data.description,
+                "price": gift_data.price,
+                "icon_emoji": gift_data.icon_emoji,
+                "category": gift_data.category,
+                "updated_at": datetime.utcnow()
+            }}
+        )
+        
+        if result.matched_count == 0:
+            raise HTTPException(status_code=404, detail="Gift not found")
+        
+        return {"message": "Gift updated successfully"}
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+@app.delete("/api/admin/gifts/{gift_id}")
+async def delete_gift(gift_id: str, current_user: dict = Depends(get_current_user)):
+    """Delete a gift (soft delete by setting is_active to False)"""
+    try:
+        result = gifts_collection.update_one(
+            {"_id": ObjectId(gift_id)},
+            {"$set": {"is_active": False}}
+        )
+        
+        if result.matched_count == 0:
+            raise HTTPException(status_code=404, detail="Gift not found")
+        
+        return {"message": "Gift deleted successfully"}
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+@app.post("/api/admin/gifts/{gift_id}/toggle")
+async def toggle_gift(
+    gift_id: str,
+    enabled: bool,
+    current_user: dict = Depends(get_current_user)
+):
+    """Enable or disable a gift"""
+    try:
+        result = gifts_collection.update_one(
+            {"_id": ObjectId(gift_id)},
+            {"$set": {"is_active": enabled}}
+        )
+        
+        if result.matched_count == 0:
+            raise HTTPException(status_code=404, detail="Gift not found")
+        
+        return {"message": f"Gift {'enabled' if enabled else 'disabled'} successfully"}
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+@app.get("/api/admin/gifts/all")
+async def get_all_gifts_admin(current_user: dict = Depends(get_current_user)):
+    """Get all gifts including inactive ones"""
+    gifts = list(gifts_collection.find().sort("price", 1))
+    for gift in gifts:
+        serialize_doc(gift)
+    return {"gifts": gifts}
+
+@app.get("/api/admin/gifts/transactions")
+async def get_all_gift_transactions(
+    current_user: dict = Depends(get_current_user),
+    limit: int = 100
+):
+    """Get all gift transactions"""
+    transactions = list(gift_transactions_collection.find().sort("created_at", -1).limit(limit))
+    
+    for txn in transactions:
+        serialize_doc(txn)
+    
+    return {"transactions": transactions, "total": gift_transactions_collection.count_documents({})}
+
+@app.get("/api/admin/gifts/analytics")
+async def get_gift_analytics(current_user: dict = Depends(get_current_user)):
+    """Get platform-wide gift analytics"""
+    # Get all gift transactions
+    all_transactions = list(gift_transactions_collection.find())
+    
+    # Calculate totals
+    total_gifts_sent = len(all_transactions)
+    total_revenue = sum([t.get("amount", 0) for t in all_transactions])
+    total_creator_share = sum([t.get("creator_share", 0) for t in all_transactions])
+    total_owner_share = sum([t.get("owner_share", 0) for t in all_transactions])
+    
+    # Top gifts
+    gift_stats = {}
+    for txn in all_transactions:
+        gift_name = txn.get("gift_name")
+        if gift_name not in gift_stats:
+            gift_stats[gift_name] = {
+                "name": gift_name,
+                "icon": txn.get("gift_icon"),
+                "count": 0,
+                "revenue": 0
+            }
+        gift_stats[gift_name]["count"] += 1
+        gift_stats[gift_name]["revenue"] += txn.get("amount", 0)
+    
+    top_gifts = sorted(gift_stats.values(), key=lambda x: x["revenue"], reverse=True)[:10]
+    
+    # Top receivers (creators who received most gifts)
+    receiver_stats = {}
+    for txn in all_transactions:
+        receiver_id = txn.get("to_user_id")
+        if receiver_id not in receiver_stats:
+            receiver_stats[receiver_id] = {
+                "user_id": receiver_id,
+                "user_name": txn.get("to_user_name"),
+                "total_received": 0,
+                "gift_count": 0
+            }
+        receiver_stats[receiver_id]["total_received"] += txn.get("creator_share", 0)
+        receiver_stats[receiver_id]["gift_count"] += 1
+    
+    top_receivers = sorted(receiver_stats.values(), key=lambda x: x["total_received"], reverse=True)[:10]
+    
+    # Top senders
+    sender_stats = {}
+    for txn in all_transactions:
+        sender_id = txn.get("from_user_id")
+        if sender_id not in sender_stats:
+            sender_stats[sender_id] = {
+                "user_id": sender_id,
+                "user_name": txn.get("from_user_name"),
+                "total_spent": 0,
+                "gift_count": 0
+            }
+        sender_stats[sender_id]["total_spent"] += txn.get("amount", 0)
+        sender_stats[sender_id]["gift_count"] += 1
+    
+    top_senders = sorted(sender_stats.values(), key=lambda x: x["total_spent"], reverse=True)[:10]
+    
+    return {
+        "platform_stats": {
+            "total_gifts_sent": total_gifts_sent,
+            "total_revenue": round(total_revenue, 2),
+            "total_creator_share": round(total_creator_share, 2),
+            "total_owner_share": round(total_owner_share, 2)
+        },
+        "top_gifts": top_gifts,
+        "top_receivers": top_receivers,
+        "top_senders": top_senders
+    }
+
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run(app, host="0.0.0.0", port=8001)
