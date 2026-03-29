@@ -41,9 +41,21 @@ app_settings_collection = db.app_settings
 analytics_collection = db.analytics
 monetization_requests_collection = db.monetization_requests
 earnings_history_collection = db.earnings_history
+withdrawal_requests_collection = db.withdrawal_requests
 
 # JWT Secret
 JWT_SECRET = os.getenv("JWT_SECRET", "makstar-secret-key-2025")
+
+# Razorpay Configuration
+RAZORPAY_KEY_ID = os.getenv("RAZORPAY_KEY_ID", "")
+RAZORPAY_KEY_SECRET = os.getenv("RAZORPAY_KEY_SECRET", "")
+MIN_WITHDRAWAL_AMOUNT = int(os.getenv("MIN_WITHDRAWAL_AMOUNT", "500"))
+
+# Initialize Razorpay client
+import razorpay
+razorpay_client = None
+if RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET:
+    razorpay_client = razorpay.Client(auth=(RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET))
 
 # Helper Functions
 def serialize_doc(doc):
@@ -1027,6 +1039,414 @@ async def get_user_earnings_details(user_id: str, current_user: dict = Depends(g
         }
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
+
+# ==================== WALLET & PAYMENT ENDPOINTS ====================
+
+class DepositRequest(BaseModel):
+    amount: int  # in paise (₹1 = 100 paise)
+
+class WithdrawalRequest(BaseModel):
+    amount: float
+    bank_account: str
+    ifsc_code: str
+    account_holder_name: str
+
+@app.post("/api/wallet/create-order")
+async def create_payment_order(deposit_request: DepositRequest, firebase_uid: str):
+    """Create Razorpay order for deposit"""
+    user = users_collection.find_one({"firebase_uid": firebase_uid})
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    
+    if not razorpay_client:
+        raise HTTPException(status_code=503, detail="Payment gateway not configured")
+    
+    try:
+        # Create Razorpay order
+        order_data = {
+            "amount": deposit_request.amount,  # Amount in paise
+            "currency": "INR",
+            "payment_capture": 1  # Auto capture
+        }
+        
+        razorpay_order = razorpay_client.order.create(data=order_data)
+        
+        # Store transaction in database
+        transaction_data = {
+            "user_id": str(user["_id"]),
+            "firebase_uid": firebase_uid,
+            "type": "deposit",
+            "amount": deposit_request.amount / 100,  # Convert to rupees
+            "razorpay_order_id": razorpay_order["id"],
+            "status": "pending",
+            "created_at": datetime.utcnow(),
+            "completed_at": None
+        }
+        
+        wallet_transactions_collection.insert_one(transaction_data)
+        
+        return {
+            "order_id": razorpay_order["id"],
+            "amount": razorpay_order["amount"],
+            "currency": razorpay_order["currency"],
+            "razorpay_key": RAZORPAY_KEY_ID
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to create order: {str(e)}")
+
+@app.post("/api/wallet/verify-payment")
+async def verify_payment(
+    razorpay_order_id: str,
+    razorpay_payment_id: str,
+    razorpay_signature: str,
+    firebase_uid: str
+):
+    """Verify Razorpay payment and update wallet"""
+    user = users_collection.find_one({"firebase_uid": firebase_uid})
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    
+    if not razorpay_client:
+        raise HTTPException(status_code=503, detail="Payment gateway not configured")
+    
+    try:
+        # Verify payment signature
+        params_dict = {
+            'razorpay_order_id': razorpay_order_id,
+            'razorpay_payment_id': razorpay_payment_id,
+            'razorpay_signature': razorpay_signature
+        }
+        
+        razorpay_client.utility.verify_payment_signature(params_dict)
+        
+        # Get transaction
+        transaction = wallet_transactions_collection.find_one({
+            "razorpay_order_id": razorpay_order_id,
+            "user_id": str(user["_id"])
+        })
+        
+        if not transaction:
+            raise HTTPException(status_code=404, detail="Transaction not found")
+        
+        # Update transaction status
+        wallet_transactions_collection.update_one(
+            {"razorpay_order_id": razorpay_order_id},
+            {
+                "$set": {
+                    "status": "completed",
+                    "razorpay_payment_id": razorpay_payment_id,
+                    "completed_at": datetime.utcnow()
+                }
+            }
+        )
+        
+        # Update user wallet balance
+        users_collection.update_one(
+            {"_id": user["_id"]},
+            {"$inc": {"wallet_balance": transaction["amount"]}}
+        )
+        
+        return {
+            "success": True,
+            "message": "Payment verified successfully",
+            "amount": transaction["amount"]
+        }
+    except razorpay.errors.SignatureVerificationError:
+        raise HTTPException(status_code=400, detail="Invalid payment signature")
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Payment verification failed: {str(e)}")
+
+@app.get("/api/wallet/balance")
+async def get_wallet_balance(firebase_uid: str):
+    """Get user's wallet balance"""
+    user = users_collection.find_one({"firebase_uid": firebase_uid})
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    
+    return {
+        "balance": user.get("wallet_balance", 0),
+        "currency": "INR"
+    }
+
+@app.get("/api/wallet/transactions")
+async def get_wallet_transactions(firebase_uid: str, limit: int = 50):
+    """Get user's transaction history"""
+    user = users_collection.find_one({"firebase_uid": firebase_uid})
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    
+    transactions = list(wallet_transactions_collection.find(
+        {"user_id": str(user["_id"])}
+    ).sort("created_at", -1).limit(limit))
+    
+    for txn in transactions:
+        serialize_doc(txn)
+    
+    return {"transactions": transactions}
+
+# ==================== WITHDRAWAL ENDPOINTS ====================
+
+def calculate_fraud_score(user, amount):
+    """Basic fraud detection algorithm"""
+    fraud_score = 0
+    reasons = []
+    
+    # Check 1: New account (less than 7 days)
+    account_age = (datetime.utcnow() - user.get("created_at", datetime.utcnow())).days
+    if account_age < 7:
+        fraud_score += 30
+        reasons.append("New account (< 7 days)")
+    
+    # Check 2: Large withdrawal relative to earnings
+    total_earnings = user.get("wallet_balance", 0)
+    if amount > total_earnings * 0.9:  # Withdrawing more than 90%
+        fraud_score += 20
+        reasons.append("Large withdrawal (>90% of balance)")
+    
+    # Check 3: Low video count
+    if user.get("video_count", 0) < 5:
+        fraud_score += 25
+        reasons.append("Low video count")
+    
+    # Check 4: Very high withdrawal amount
+    if amount > 10000:  # ₹10,000
+        fraud_score += 15
+        reasons.append("High withdrawal amount")
+    
+    # Check 5: Check previous withdrawal frequency
+    recent_withdrawals = withdrawal_requests_collection.count_documents({
+        "user_id": str(user["_id"]),
+        "created_at": {"$gte": datetime.utcnow().replace(day=1)}  # This month
+    })
+    
+    if recent_withdrawals > 3:
+        fraud_score += 20
+        reasons.append("Multiple withdrawals this month")
+    
+    return fraud_score, reasons
+
+@app.post("/api/wallet/withdraw")
+async def request_withdrawal(withdrawal_request: WithdrawalRequest, firebase_uid: str):
+    """Create withdrawal request"""
+    user = users_collection.find_one({"firebase_uid": firebase_uid})
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    
+    # Validate minimum withdrawal amount
+    if withdrawal_request.amount < MIN_WITHDRAWAL_AMOUNT:
+        raise HTTPException(
+            status_code=400, 
+            detail=f"Minimum withdrawal amount is ₹{MIN_WITHDRAWAL_AMOUNT}"
+        )
+    
+    # Check if user has sufficient balance
+    current_balance = user.get("wallet_balance", 0)
+    if withdrawal_request.amount > current_balance:
+        raise HTTPException(status_code=400, detail="Insufficient wallet balance")
+    
+    # Check for pending withdrawals
+    pending_withdrawal = withdrawal_requests_collection.find_one({
+        "user_id": str(user["_id"]),
+        "status": "pending"
+    })
+    
+    if pending_withdrawal:
+        raise HTTPException(status_code=400, detail="You already have a pending withdrawal request")
+    
+    # Calculate fraud score
+    fraud_score, fraud_reasons = calculate_fraud_score(user, withdrawal_request.amount)
+    
+    # Create withdrawal request
+    withdrawal_data = {
+        "user_id": str(user["_id"]),
+        "firebase_uid": firebase_uid,
+        "user_name": user.get("name"),
+        "user_email": user.get("email"),
+        "amount": withdrawal_request.amount,
+        "bank_account": withdrawal_request.bank_account,
+        "ifsc_code": withdrawal_request.ifsc_code,
+        "account_holder_name": withdrawal_request.account_holder_name,
+        "status": "pending",
+        "fraud_score": fraud_score,
+        "fraud_reasons": fraud_reasons,
+        "is_flagged": fraud_score >= 50,  # Flag if score >= 50
+        "requested_at": datetime.utcnow(),
+        "reviewed_at": None,
+        "reviewed_by": None
+    }
+    
+    result = withdrawal_requests_collection.insert_one(withdrawal_data)
+    
+    # Create pending transaction record
+    transaction_data = {
+        "user_id": str(user["_id"]),
+        "firebase_uid": firebase_uid,
+        "type": "withdrawal",
+        "amount": -withdrawal_request.amount,  # Negative for withdrawal
+        "status": "pending",
+        "withdrawal_request_id": str(result.inserted_id),
+        "created_at": datetime.utcnow(),
+        "completed_at": None
+    }
+    
+    wallet_transactions_collection.insert_one(transaction_data)
+    
+    return {
+        "message": "Withdrawal request submitted successfully",
+        "request_id": str(result.inserted_id),
+        "status": "pending",
+        "is_flagged": fraud_score >= 50,
+        "fraud_score": fraud_score
+    }
+
+@app.get("/api/wallet/withdrawals")
+async def get_user_withdrawals(firebase_uid: str):
+    """Get user's withdrawal requests"""
+    user = users_collection.find_one({"firebase_uid": firebase_uid})
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    
+    withdrawals = list(withdrawal_requests_collection.find(
+        {"user_id": str(user["_id"])}
+    ).sort("requested_at", -1))
+    
+    for withdrawal in withdrawals:
+        serialize_doc(withdrawal)
+    
+    return {"withdrawals": withdrawals}
+
+# ==================== ADMIN WITHDRAWAL ENDPOINTS ====================
+
+@app.get("/api/admin/withdrawals")
+async def get_all_withdrawals(
+    current_user: dict = Depends(get_current_user),
+    status: Optional[str] = None,
+    flagged_only: bool = False
+):
+    """Get all withdrawal requests"""
+    query = {}
+    if status:
+        query["status"] = status
+    if flagged_only:
+        query["is_flagged"] = True
+    
+    withdrawals = list(withdrawal_requests_collection.find(query).sort("requested_at", -1))
+    
+    for withdrawal in withdrawals:
+        serialize_doc(withdrawal)
+    
+    return {"withdrawals": withdrawals}
+
+@app.post("/api/admin/withdrawals/{withdrawal_id}/approve")
+async def approve_withdrawal(withdrawal_id: str, current_user: dict = Depends(get_current_user)):
+    """Approve withdrawal request"""
+    try:
+        withdrawal = withdrawal_requests_collection.find_one({"_id": ObjectId(withdrawal_id)})
+        if not withdrawal:
+            raise HTTPException(status_code=404, detail="Withdrawal request not found")
+        
+        if withdrawal["status"] != "pending":
+            raise HTTPException(status_code=400, detail="Withdrawal request already processed")
+        
+        # Update withdrawal status
+        withdrawal_requests_collection.update_one(
+            {"_id": ObjectId(withdrawal_id)},
+            {
+                "$set": {
+                    "status": "approved",
+                    "reviewed_at": datetime.utcnow(),
+                    "reviewed_by": current_user.get("user_id", "admin")
+                }
+            }
+        )
+        
+        # Update wallet transaction
+        wallet_transactions_collection.update_one(
+            {"withdrawal_request_id": withdrawal_id},
+            {"$set": {"status": "completed", "completed_at": datetime.utcnow()}}
+        )
+        
+        # Deduct amount from user wallet
+        users_collection.update_one(
+            {"_id": ObjectId(withdrawal["user_id"])},
+            {"$inc": {"wallet_balance": -withdrawal["amount"]}}
+        )
+        
+        return {"message": "Withdrawal approved successfully"}
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+@app.post("/api/admin/withdrawals/{withdrawal_id}/reject")
+async def reject_withdrawal(
+    withdrawal_id: str,
+    reason: str,
+    current_user: dict = Depends(get_current_user)
+):
+    """Reject withdrawal request"""
+    try:
+        withdrawal = withdrawal_requests_collection.find_one({"_id": ObjectId(withdrawal_id)})
+        if not withdrawal:
+            raise HTTPException(status_code=404, detail="Withdrawal request not found")
+        
+        if withdrawal["status"] != "pending":
+            raise HTTPException(status_code=400, detail="Withdrawal request already processed")
+        
+        # Update withdrawal status
+        withdrawal_requests_collection.update_one(
+            {"_id": ObjectId(withdrawal_id)},
+            {
+                "$set": {
+                    "status": "rejected",
+                    "rejection_reason": reason,
+                    "reviewed_at": datetime.utcnow(),
+                    "reviewed_by": current_user.get("user_id", "admin")
+                }
+            }
+        )
+        
+        # Update wallet transaction
+        wallet_transactions_collection.update_one(
+            {"withdrawal_request_id": withdrawal_id},
+            {"$set": {"status": "rejected", "completed_at": datetime.utcnow()}}
+        )
+        
+        return {"message": "Withdrawal rejected"}
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+@app.get("/api/admin/wallet/analytics")
+async def get_wallet_analytics(current_user: dict = Depends(get_current_user)):
+    """Get platform-wide wallet analytics"""
+    # Total deposits
+    deposits = list(wallet_transactions_collection.find({"type": "deposit", "status": "completed"}))
+    total_deposits = sum([d.get("amount", 0) for d in deposits])
+    
+    # Total withdrawals
+    approved_withdrawals = list(withdrawal_requests_collection.find({"status": "approved"}))
+    total_withdrawals = sum([w.get("amount", 0) for w in approved_withdrawals])
+    
+    # Pending withdrawals
+    pending_withdrawals = list(withdrawal_requests_collection.find({"status": "pending"}))
+    pending_amount = sum([w.get("amount", 0) for w in pending_withdrawals])
+    
+    # Flagged withdrawals
+    flagged_withdrawals = withdrawal_requests_collection.count_documents({"is_flagged": True, "status": "pending"})
+    
+    # Total wallet balance across all users
+    all_users = list(users_collection.find({}, {"wallet_balance": 1}))
+    total_wallet_balance = sum([u.get("wallet_balance", 0) for u in all_users])
+    
+    return {
+        "total_deposits": round(total_deposits, 2),
+        "total_withdrawals": round(total_withdrawals, 2),
+        "pending_withdrawals": {
+            "count": len(pending_withdrawals),
+            "amount": round(pending_amount, 2)
+        },
+        "flagged_withdrawals": flagged_withdrawals,
+        "total_wallet_balance": round(total_wallet_balance, 2),
+        "net_flow": round(total_deposits - total_withdrawals, 2)
+    }
 
 if __name__ == "__main__":
     import uvicorn
