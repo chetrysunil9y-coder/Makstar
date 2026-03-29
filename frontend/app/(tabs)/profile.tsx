@@ -83,13 +83,16 @@ export default function ProfileScreen() {
             <Ionicons name="chevron-forward" size={24} color="#666" />
           </TouchableOpacity>
 
-          {user.isMonetized && (
-            <TouchableOpacity style={styles.menuItem}>
-              <Ionicons name="cash-outline" size={24} color="#FFF" />
-              <Text style={styles.menuText}>Earnings</Text>
-              <Ionicons name="chevron-forward" size={24} color="#666" />
-            </TouchableOpacity>
-          )}
+          <TouchableOpacity 
+            style={styles.menuItem}
+            onPress={() => router.push(user.isMonetized ? '/monetization/dashboard' : '/monetization')}
+          >
+            <Ionicons name="cash-outline" size={24} color="#FFF" />
+            <Text style={styles.menuText}>
+              {user.isMonetized ? 'Earnings Dashboard' : 'Monetization'}
+            </Text>
+            <Ionicons name="chevron-forward" size={24} color="#666" />
+          </TouchableOpacity>
 
           <TouchableOpacity style={styles.menuItem}>
             <Ionicons name="wallet-outline" size={24} color="#FFF" />

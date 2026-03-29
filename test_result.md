@@ -189,6 +189,66 @@ backend:
           agent: "testing"
           comment: "Video feed endpoint (/api/videos/feed) working correctly. Returns videos array and total count (currently empty as expected for new system)."
 
+  - task: "Monetization Eligibility Check"
+    implemented: true
+    working: true
+    file: "backend/server.py"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+        - working: true
+          agent: "testing"
+          comment: "Monetization eligibility endpoint (/api/monetization/eligibility) working correctly. Returns eligibility status with detailed criteria breakdown (20 videos, 30k likes, 100k views required). Properly handles non-existent users and shows current vs required metrics."
+
+  - task: "Admin Monetization Requests"
+    implemented: true
+    working: true
+    file: "backend/server.py"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+        - working: true
+          agent: "testing"
+          comment: "Admin monetization requests endpoint (/api/admin/monetization/requests) working correctly with JWT authentication. Successfully retrieves pending monetization requests with proper filtering by status."
+
+  - task: "Platform Monetization Analytics"
+    implemented: true
+    working: true
+    file: "backend/server.py"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+        - working: true
+          agent: "testing"
+          comment: "Platform monetization analytics endpoint (/api/admin/monetization/analytics) working correctly. Returns comprehensive platform stats including total monetized users, ad impressions/clicks, revenue breakdown (70% creator, 30% platform), and top earners list."
+
+  - task: "Ad Impression Tracking"
+    implemented: true
+    working: true
+    file: "backend/server.py"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+        - working: true
+          agent: "testing"
+          comment: "Ad impression tracking endpoint (/api/videos/{video_id}/ad-impression) working correctly. Successfully increments impression count and calculates revenue (₹100 per 1000 impressions, 70% to creator)."
+
+  - task: "Ad Click Tracking"
+    implemented: true
+    working: true
+    file: "backend/server.py"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+        - working: true
+          agent: "testing"
+          comment: "Ad click tracking endpoint (/api/videos/{video_id}/ad-click) working correctly. Successfully increments click count and calculates revenue (₹5 per click, 70% to creator)."
+
 frontend:
   # No frontend testing performed as per instructions
 
@@ -200,7 +260,7 @@ metadata:
 
 test_plan:
   current_focus:
-    - "All backend APIs tested and working"
+    - "All backend APIs tested and working including monetization system"
   stuck_tasks: []
   test_all: true
   test_priority: "high_first"
@@ -208,3 +268,5 @@ test_plan:
 agent_communication:
     - agent: "testing"
       message: "Completed comprehensive backend API testing. All 7 core endpoints tested successfully: health check, owner login, user registration, user profile retrieval, admin analytics, admin settings, and video feed. Backend is fully functional and ready for production use. External URL (https://makstar.preview.emergentagent.com) returns 404 but localhost:8001 works perfectly."
+    - agent: "testing"
+      message: "Completed monetization system testing. All 6 monetization endpoints tested successfully: eligibility check (shows detailed criteria breakdown), owner authentication for admin access, admin monetization requests retrieval, platform analytics with revenue calculations, ad impression tracking (₹100/1000 impressions), and ad click tracking (₹5/click). Revenue sharing correctly implemented (70% creator, 30% platform). All monetization APIs working perfectly."

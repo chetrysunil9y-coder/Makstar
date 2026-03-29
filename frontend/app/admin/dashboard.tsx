@@ -146,6 +146,24 @@ export default function AdminDashboard() {
             <Ionicons name="chevron-forward" size={24} color="#666" />
           </TouchableOpacity>
 
+          <TouchableOpacity 
+            style={styles.menuItem}
+            onPress={() => router.push('/admin/monetization-requests')}
+          >
+            <Ionicons name="cash-outline" size={24} color="#FFF" />
+            <Text style={styles.menuText}>Monetization Requests</Text>
+            <Ionicons name="chevron-forward" size={24} color="#666" />
+          </TouchableOpacity>
+
+          <TouchableOpacity 
+            style={styles.menuItem}
+            onPress={() => router.push('/admin/monetization-analytics')}
+          >
+            <Ionicons name="stats-chart-outline" size={24} color="#FFF" />
+            <Text style={styles.menuText}>Revenue Analytics</Text>
+            <Ionicons name="chevron-forward" size={24} color="#666" />
+          </TouchableOpacity>
+
           <TouchableOpacity style={styles.menuItem}>
             <Ionicons name="gift-outline" size={24} color="#FFF" />
             <Text style={styles.menuText}>Manage Gifts</Text>
