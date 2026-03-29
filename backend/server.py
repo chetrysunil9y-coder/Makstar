@@ -42,6 +42,7 @@ analytics_collection = db.analytics
 monetization_requests_collection = db.monetization_requests
 earnings_history_collection = db.earnings_history
 withdrawal_requests_collection = db.withdrawal_requests
+ad_events_collection = db.ad_events
 
 # JWT Secret
 JWT_SECRET = os.getenv("JWT_SECRET", "makstar-secret-key-2025")
@@ -1877,6 +1878,186 @@ async def get_gift_analytics(current_user: dict = Depends(get_current_user)):
         "top_receivers": top_receivers,
         "top_senders": top_senders
     }
+
+# ==================== ADS TRACKING & ANALYTICS ENDPOINTS ====================
+
+class AdEventCreate(BaseModel):
+    ad_type: str  # banner, interstitial, rewarded
+    ad_unit_id: Optional[str] = None
+    event_type: str  # impression, click, close, error
+    screen: str  # home, explore, profile, reels
+    video_id: Optional[str] = None
+    firebase_uid: Optional[str] = None
+    duration_ms: Optional[int] = 0
+
+@app.post("/api/ads/track-event")
+async def track_ad_event(event_data: AdEventCreate):
+    """Track an ad event (impression, click, close)"""
+    ad_event = {
+        "ad_type": event_data.ad_type,
+        "ad_unit_id": event_data.ad_unit_id or "",
+        "event_type": event_data.event_type,
+        "screen": event_data.screen,
+        "video_id": event_data.video_id,
+        "firebase_uid": event_data.firebase_uid,
+        "duration_ms": event_data.duration_ms or 0,
+        "created_at": datetime.utcnow()
+    }
+    
+    ad_events_collection.insert_one(ad_event)
+    
+    # Also update video ad stats if video_id is provided
+    if event_data.video_id and event_data.event_type == "impression":
+        videos_collection.update_one(
+            {"_id": ObjectId(event_data.video_id)},
+            {"$inc": {"ad_impressions": 1}}
+        )
+    elif event_data.video_id and event_data.event_type == "click":
+        videos_collection.update_one(
+            {"_id": ObjectId(event_data.video_id)},
+            {"$inc": {"ad_clicks": 1}}
+        )
+    
+    return {"message": "Ad event tracked", "event_type": event_data.event_type}
+
+@app.get("/api/ads/config")
+async def get_ad_config():
+    """Get ad configuration for the client"""
+    ads_setting = app_settings_collection.find_one({"feature_name": "ads_enabled"})
+    ads_enabled = ads_setting.get("is_enabled", True) if ads_setting else True
+    
+    return {
+        "ads_enabled": ads_enabled,
+        "banner_ad_unit_id": "ca-app-pub-6218532489300827/5839841614",
+        "interstitial_ad_unit_id": "ca-app-pub-6218532489300827/4878113733",
+        "interstitial_frequency": 4,  # Show interstitial every N videos
+        "banner_screens": ["home", "explore", "profile"],
+        "cpm_rate": 100,  # ₹100 per 1000 impressions
+        "cpc_rate": 5,  # ₹5 per click
+    }
+
+@app.get("/api/admin/ads/analytics")
+async def get_ad_analytics(
+    days: int = 30,
+    current_user: dict = Depends(get_current_user)
+):
+    """Get comprehensive ad analytics for admin"""
+    from datetime import timedelta
+    
+    cutoff_date = datetime.utcnow() - timedelta(days=days)
+    
+    # All ad events in the period
+    all_events = list(ad_events_collection.find({"created_at": {"$gte": cutoff_date}}))
+    total_all_time = ad_events_collection.count_documents({})
+    
+    # Calculate metrics
+    total_impressions = len([e for e in all_events if e["event_type"] == "impression"])
+    total_clicks = len([e for e in all_events if e["event_type"] == "click"])
+    total_closes = len([e for e in all_events if e["event_type"] == "close"])
+    total_errors = len([e for e in all_events if e["event_type"] == "error"])
+    
+    # CTR (Click-Through Rate)
+    ctr = round((total_clicks / total_impressions * 100), 2) if total_impressions > 0 else 0
+    
+    # Revenue estimate
+    impression_revenue = (total_impressions / 1000) * 100
+    click_revenue = total_clicks * 5
+    total_revenue = impression_revenue + click_revenue
+    platform_share = total_revenue * 0.3
+    creator_share = total_revenue * 0.7
+    
+    # Breakdown by ad type
+    ad_type_stats = {}
+    for event in all_events:
+        ad_type = event.get("ad_type", "unknown")
+        if ad_type not in ad_type_stats:
+            ad_type_stats[ad_type] = {"impressions": 0, "clicks": 0, "errors": 0}
+        if event["event_type"] == "impression":
+            ad_type_stats[ad_type]["impressions"] += 1
+        elif event["event_type"] == "click":
+            ad_type_stats[ad_type]["clicks"] += 1
+        elif event["event_type"] == "error":
+            ad_type_stats[ad_type]["errors"] += 1
+    
+    # Breakdown by screen
+    screen_stats = {}
+    for event in all_events:
+        screen = event.get("screen", "unknown")
+        if screen not in screen_stats:
+            screen_stats[screen] = {"impressions": 0, "clicks": 0}
+        if event["event_type"] == "impression":
+            screen_stats[screen]["impressions"] += 1
+        elif event["event_type"] == "click":
+            screen_stats[screen]["clicks"] += 1
+    
+    # Daily breakdown for chart data
+    daily_stats = {}
+    for event in all_events:
+        day_key = event["created_at"].strftime("%Y-%m-%d")
+        if day_key not in daily_stats:
+            daily_stats[day_key] = {"impressions": 0, "clicks": 0, "revenue": 0}
+        if event["event_type"] == "impression":
+            daily_stats[day_key]["impressions"] += 1
+            daily_stats[day_key]["revenue"] += 0.1  # ₹100/1000
+        elif event["event_type"] == "click":
+            daily_stats[day_key]["clicks"] += 1
+            daily_stats[day_key]["revenue"] += 5  # ₹5/click
+    
+    daily_data = [{"date": k, **v} for k, v in sorted(daily_stats.items())]
+    
+    return {
+        "period_days": days,
+        "summary": {
+            "total_impressions": total_impressions,
+            "total_clicks": total_clicks,
+            "total_closes": total_closes,
+            "total_errors": total_errors,
+            "ctr": ctr,
+            "total_events": len(all_events),
+            "total_all_time_events": total_all_time,
+        },
+        "revenue": {
+            "total": round(total_revenue, 2),
+            "from_impressions": round(impression_revenue, 2),
+            "from_clicks": round(click_revenue, 2),
+            "platform_share": round(platform_share, 2),
+            "creator_share": round(creator_share, 2),
+        },
+        "by_ad_type": ad_type_stats,
+        "by_screen": screen_stats,
+        "daily_data": daily_data,
+    }
+
+@app.post("/api/admin/ads/toggle")
+async def toggle_ads(
+    enabled: bool = True,
+    current_user: dict = Depends(get_current_user)
+):
+    """Enable or disable ads platform-wide"""
+    app_settings_collection.update_one(
+        {"feature_name": "ads_enabled"},
+        {"$set": {"is_enabled": enabled}},
+        upsert=True
+    )
+    return {"message": f"Ads {'enabled' if enabled else 'disabled'}", "ads_enabled": enabled}
+
+@app.get("/api/admin/ads/top-performing")
+async def get_top_performing_ads(
+    limit: int = 10,
+    current_user: dict = Depends(get_current_user)
+):
+    """Get top performing video ad slots"""
+    # Get videos with most ad interactions
+    videos_with_ads = list(videos_collection.find(
+        {"ad_impressions": {"$gt": 0}},
+        {"title": 1, "ad_impressions": 1, "ad_clicks": 1, "ad_revenue": 1, "views_count": 1, "user_id": 1}
+    ).sort("ad_revenue", -1).limit(limit))
+    
+    for v in videos_with_ads:
+        serialize_doc(v)
+        v["ctr"] = round((v.get("ad_clicks", 0) / v.get("ad_impressions", 1)) * 100, 2)
+    
+    return {"top_videos": videos_with_ads}
 
 if __name__ == "__main__":
     import uvicorn

@@ -1,9 +1,12 @@
 import { View, Text, StyleSheet, FlatList, Dimensions, ActivityIndicator, RefreshControl, TouchableOpacity } from 'react-native';
-import { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Video, ResizeMode } from 'expo-av';
 import { Ionicons } from '@expo/vector-icons';
 import api from '../../utils/api';
 import { useAuthStore } from '../../store/authStore';
+import InterstitialAd from '../../components/ads/InterstitialAd';
+import ReelAdCard from '../../components/ads/ReelAdCard';
+import AD_CONFIG from '../../components/ads/AdConfig';
 
 const { height: SCREEN_HEIGHT } = Dimensions.get('window');
 
@@ -19,20 +22,43 @@ interface VideoItem {
     name: string;
     profile_image?: string;
   };
+  isAd?: boolean;
 }
+
+type FeedItem = VideoItem | { _id: string; isAd: true };
 
 export default function HomeScreen() {
   const { user } = useAuthStore();
   const [videos, setVideos] = useState<VideoItem[]>([]);
+  const [feedItems, setFeedItems] = useState<FeedItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [currentIndex, setCurrentIndex] = useState(0);
+  const [showInterstitial, setShowInterstitial] = useState(false);
+  const [interstitialVideoId, setInterstitialVideoId] = useState<string | undefined>();
   const videoRefs = useRef<{ [key: string]: Video }>({});
+  const viewCountRef = useRef(0);
+
+  const insertAdsIntoFeed = (videoList: VideoItem[]): FeedItem[] => {
+    const result: FeedItem[] = [];
+    const freq = AD_CONFIG.interstitialFrequency;
+    
+    videoList.forEach((video, index) => {
+      result.push(video);
+      // Insert ad card every N videos
+      if ((index + 1) % freq === 0 && index < videoList.length - 1) {
+        result.push({ _id: `ad_${index}`, isAd: true });
+      }
+    });
+    return result;
+  };
 
   const fetchVideos = async () => {
     try {
       const response = await api.get('/api/videos/feed?limit=20');
-      setVideos(response.data.videos);
+      const videoList = response.data.videos;
+      setVideos(videoList);
+      setFeedItems(insertAdsIntoFeed(videoList));
     } catch (error) {
       console.error('Failed to fetch videos:', error);
     } finally {
@@ -93,23 +119,38 @@ export default function HomeScreen() {
       const index = viewableItems[0].index;
       setCurrentIndex(index);
       
-      // Record view for the visible video
-      if (videos[index]) {
-        recordView(videos[index]._id);
+      const item = feedItems[index];
+      // Record view for real videos (not ads)
+      if (item && !('isAd' in item && item.isAd)) {
+        const videoItem = item as VideoItem;
+        recordView(videoItem._id);
+        
+        // Track video views for interstitial trigger
+        viewCountRef.current += 1;
+        if (viewCountRef.current > 0 && viewCountRef.current % (AD_CONFIG.interstitialFrequency * 2) === 0) {
+          setInterstitialVideoId(videoItem._id);
+          setShowInterstitial(true);
+        }
       }
     }
   }).current;
 
-  const renderVideoItem = ({ item, index }: { item: VideoItem; index: number }) => {
-    const isLiked = user ? item.likes.includes(user._id) : false;
+  const renderFeedItem = ({ item, index }: { item: FeedItem; index: number }) => {
+    // Render Ad Card
+    if ('isAd' in item && item.isAd) {
+      return <ReelAdCard />;
+    }
+
+    const videoItem = item as VideoItem;
+    const isLiked = user ? videoItem.likes.includes(user._id) : false;
 
     return (
       <View style={styles.videoContainer}>
         {/* Mock Video Player - For MVP, showing thumbnail */}
         <View style={styles.videoPlaceholder}>
-          <Text style={styles.videoPlaceholderText}>🎥</Text>
-          <Text style={styles.videoTitle}>{item.title}</Text>
-          <Text style={styles.videoDescription}>{item.description}</Text>
+          <Text style={styles.videoPlaceholderText}>{'\uD83C\uDFA5'}</Text>
+          <Text style={styles.videoTitle}>{videoItem.title}</Text>
+          <Text style={styles.videoDescription}>{videoItem.description}</Text>
         </View>
 
         {/* Video Info Overlay */}
@@ -117,24 +158,24 @@ export default function HomeScreen() {
           <View style={styles.userInfo}>
             <View style={styles.avatar}>
               <Text style={styles.avatarText}>
-                {item.user?.name?.charAt(0).toUpperCase() || 'U'}
+                {videoItem.user?.name?.charAt(0).toUpperCase() || 'U'}
               </Text>
             </View>
-            <Text style={styles.username}>{item.user?.name || 'Unknown'}</Text>
+            <Text style={styles.username}>{videoItem.user?.name || 'Unknown'}</Text>
           </View>
 
           {/* Action Buttons */}
           <View style={styles.actions}>
             <TouchableOpacity 
               style={styles.actionButton}
-              onPress={() => handleLike(item._id)}
+              onPress={() => handleLike(videoItem._id)}
             >
               <Ionicons 
                 name={isLiked ? "heart" : "heart-outline"} 
                 size={32} 
                 color={isLiked ? "#FF6B6B" : "#FFF"} 
               />
-              <Text style={styles.actionText}>{item.likes.length}</Text>
+              <Text style={styles.actionText}>{videoItem.likes.length}</Text>
             </TouchableOpacity>
 
             <TouchableOpacity style={styles.actionButton}>
@@ -173,8 +214,8 @@ export default function HomeScreen() {
   return (
     <View style={styles.container}>
       <FlatList
-        data={videos}
-        renderItem={renderVideoItem}
+        data={feedItems}
+        renderItem={renderFeedItem}
         keyExtractor={(item) => item._id}
         pagingEnabled
         showsVerticalScrollIndicator={false}
@@ -192,6 +233,14 @@ export default function HomeScreen() {
             tintColor="#FF6B6B"
           />
         }
+      />
+
+      {/* Interstitial Ad Modal */}
+      <InterstitialAd
+        visible={showInterstitial}
+        onClose={() => setShowInterstitial(false)}
+        screen="home"
+        videoId={interstitialVideoId}
       />
     </View>
   );

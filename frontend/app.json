@@ -21,7 +21,8 @@
       "infoPlist": {
         "NSCameraUsageDescription": "Upload videos and photos to Makstar",
         "NSMicrophoneUsageDescription": "Record videos with audio",
-        "NSPhotoLibraryUsageDescription": "Choose videos and photos to share"
+        "NSPhotoLibraryUsageDescription": "Choose videos and photos to share",
+        "NSUserTrackingUsageDescription": "Show relevant ads based on your interests"
       }
     },
     "android": {
@@ -32,7 +33,10 @@
         "READ_EXTERNAL_STORAGE",
         "WRITE_EXTERNAL_STORAGE",
         "READ_MEDIA_IMAGES",
-        "READ_MEDIA_VIDEO"
+        "READ_MEDIA_VIDEO",
+        "INTERNET",
+        "ACCESS_NETWORK_STATE",
+        "com.google.android.gms.permission.AD_ID"
       ],
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
@@ -58,6 +62,8 @@
       "firebaseMessagingSenderId": "206510266915",
       "firebaseAppId": "1:206510266915:web:a66c3609a5c8b5637c6f96",
       "firebaseMeasurementId": "G-BF0H16QZKS",
+      "admobBannerAdUnitId": "ca-app-pub-6218532489300827/5839841614",
+      "admobInterstitialAdUnitId": "ca-app-pub-6218532489300827/4878113733",
       "eas": {
         "projectId": "makstar-project"
       }

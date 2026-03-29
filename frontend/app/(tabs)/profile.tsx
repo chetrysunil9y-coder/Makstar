@@ -3,6 +3,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useAuthStore } from '../../store/authStore';
 import { useRouter } from 'expo-router';
 import { auth } from '../../config/firebase';
+import BannerAd from '../../components/ads/BannerAd';
 
 export default function ProfileScreen() {
   const { user, logout } = useAuthStore();
@@ -75,6 +76,9 @@ export default function ProfileScreen() {
             <Text style={styles.statLabel}>Likes</Text>
           </View>
         </View>
+
+        {/* Banner Ad */}
+        <BannerAd screen="profile" />
 
         <View style={styles.section}>
           <TouchableOpacity style={styles.menuItem}>

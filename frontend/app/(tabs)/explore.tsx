@@ -1,5 +1,6 @@
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import BannerAd from '../../components/ads/BannerAd';
 
 export default function ExploreScreen() {
   return (
@@ -9,8 +10,11 @@ export default function ExploreScreen() {
       </View>
       
       <ScrollView style={styles.content}>
+        {/* Banner Ad at top */}
+        <BannerAd screen="explore" />
+
         <View style={styles.section}>
-          <Text style={styles.sectionTitle}>🔥 Trending</Text>
+          <Text style={styles.sectionTitle}>Trending</Text>
           <Text style={styles.comingSoon}>Coming Soon!</Text>
           <Text style={styles.description}>
             Discover trending videos and creators
@@ -18,15 +22,18 @@ export default function ExploreScreen() {
         </View>
 
         <View style={styles.section}>
-          <Text style={styles.sectionTitle}>⭐ Featured Creators</Text>
+          <Text style={styles.sectionTitle}>Featured Creators</Text>
           <Text style={styles.comingSoon}>Coming Soon!</Text>
           <Text style={styles.description}>
             Top creators on Makstar
           </Text>
         </View>
 
+        {/* Second Banner Ad between sections */}
+        <BannerAd screen="explore" />
+
         <View style={styles.section}>
-          <Text style={styles.sectionTitle}>🎬 Categories</Text>
+          <Text style={styles.sectionTitle}>Categories</Text>
           <View style={styles.categoryGrid}>
             {['Dance', 'Comedy', 'Music', 'Art', 'Food', 'Tech'].map((category) => (
               <TouchableOpacity key={category} style={styles.categoryCard}>

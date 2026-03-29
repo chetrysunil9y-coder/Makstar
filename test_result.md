@@ -320,7 +320,7 @@ metadata:
 
 test_plan:
   current_focus:
-    - "All backend APIs tested and working including monetization and wallet systems"
+    - "Phase 5 Ads System fully tested and working - all 5 endpoints operational"
   stuck_tasks: []
   test_all: true
   test_priority: "high_first"
@@ -337,6 +337,81 @@ test_plan:
           agent: "testing"
           comment: "Gift system fully tested and working. All 7 default gifts created (Coin ₹10, Heart ₹25, Rose ₹50, Diamond ₹100, Crown ₹250, Trophy ₹500, Rocket ₹1000). Public APIs working: GET /api/gifts (7 active gifts), GET /api/gifts/dashboard (creator earnings dashboard), GET /api/gifts/received (gift transactions). Admin APIs working: GET /api/admin/gifts/all (all gifts including inactive), GET /api/admin/gifts/analytics (platform gift statistics), GET /api/admin/gifts/transactions (all transactions). 50/50 revenue split correctly implemented. Gift system enabled in app settings."
 
+  - task: "Ad Event Tracking API"
+    implemented: true
+    working: true
+    file: "backend/server.py"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+        - working: "NA"
+          agent: "main"
+          comment: "Implemented POST /api/ads/track-event to track ad events (impression, click, close, error) with ad_type, event_type, screen, video_id, firebase_uid fields. Events stored in ad_events collection."
+        - working: true
+          agent: "testing"
+          comment: "Ad event tracking endpoint working perfectly. Successfully tested 3 different ad events: banner impression on home, interstitial click on explore, and reel_card close on home. All events tracked correctly with proper response messages. Events are being stored in ad_events collection and video stats are updated appropriately."
+
+  - task: "Ad Config API"
+    implemented: true
+    working: true
+    file: "backend/server.py"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+        - working: "NA"
+          agent: "main"
+          comment: "Implemented GET /api/ads/config to return ad configuration including ads_enabled status, ad unit IDs, interstitial frequency, CPM/CPC rates."
+        - working: true
+          agent: "testing"
+          comment: "Ad config endpoint working perfectly. Returns all required fields: ads_enabled (true), correct AdMob unit IDs (banner: ca-app-pub-6218532489300827/5839841614, interstitial: ca-app-pub-6218532489300827/4878113733), interstitial_frequency (4), banner_screens array, CPM rate (₹100/1000 impressions), and CPC rate (₹5/click). No authentication required as expected."
+
+  - task: "Admin Ad Analytics API"
+    implemented: true
+    working: true
+    file: "backend/server.py"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+        - working: "NA"
+          agent: "main"
+          comment: "Implemented GET /api/admin/ads/analytics with period filtering (days param). Returns summary (impressions, clicks, CTR, closes, errors), revenue breakdown (total, from_impressions, from_clicks, platform_share, creator_share), by_ad_type, by_screen, and daily_data."
+        - working: true
+          agent: "testing"
+          comment: "Admin ad analytics endpoint working perfectly with JWT authentication. Successfully tested with days=30 parameter. Returns comprehensive analytics: summary (1 impression, 1 click, 100% CTR, 3 total events), revenue breakdown (₹5.1 total, ₹0.1 from impressions, ₹5 from clicks, 30% platform share ₹1.53, 70% creator share ₹3.57), breakdown by ad_type and screen, and daily_data array. All calculations correct."
+
+  - task: "Admin Ads Toggle API"
+    implemented: true
+    working: true
+    file: "backend/server.py"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+        - working: "NA"
+          agent: "main"
+          comment: "Implemented POST /api/admin/ads/toggle?enabled={bool} to enable/disable ads platform-wide."
+        - working: true
+          agent: "testing"
+          comment: "Admin ads toggle endpoint working perfectly with JWT authentication. Successfully tested both disable (enabled=false) and enable (enabled=true) operations. Verified that ad config endpoint correctly reflects the toggle state changes. Ads can be disabled and re-enabled platform-wide as expected."
+
+  - task: "Admin Top Performing Ads API"
+    implemented: true
+    working: true
+    file: "backend/server.py"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+        - working: "NA"
+          agent: "main"
+          comment: "Implemented GET /api/admin/ads/top-performing to get videos with most ad interactions sorted by ad_revenue."
+        - working: true
+          agent: "testing"
+          comment: "Admin top performing ads endpoint working perfectly with JWT authentication. Returns top_videos array with videos sorted by ad_revenue. Found 1 video with ad data showing correct structure: _id, ad_impressions (2), ad_clicks (2), ad_revenue (₹7.14), and calculated CTR (100%). Endpoint correctly handles cases with no ad data."
+
 agent_communication:
     - agent: "testing"
       message: "Completed comprehensive backend API testing. All 7 core endpoints tested successfully: health check, owner login, user registration, user profile retrieval, admin analytics, admin settings, and video feed. Backend is fully functional and ready for production use. External URL (https://makstar.preview.emergentagent.com) returns 404 but localhost:8001 works perfectly."
@@ -346,3 +421,7 @@ agent_communication:
       message: "Completed wallet and payment system testing. All 6 wallet endpoints tested successfully: wallet balance retrieval (₹0 for test user), transaction history (0 transactions), withdrawal request with fraud detection (properly validates insufficient balance), admin withdrawals list (0 requests), and wallet analytics (₹0 deposits/withdrawals). Razorpay integration configured but using placeholder keys. All wallet APIs working correctly with proper validation and security measures."
     - agent: "testing"
       message: "Completed gift system testing. All 7 gift endpoints tested successfully: GET /api/gifts (7 default gifts), GET /api/gifts/dashboard (creator dashboard), GET /api/gifts/received (received gifts), POST /api/auth/owner-login (admin authentication), GET /api/admin/gifts/all (all gifts), GET /api/admin/gifts/analytics (platform analytics), GET /api/admin/gifts/transactions (all transactions). Default gifts properly created on startup with correct pricing and 50/50 revenue split. Gift system enabled and fully functional."
+    - agent: "main"
+      message: "Phase 5 - Ads System implemented. Added 5 new backend endpoints: POST /api/ads/track-event, GET /api/ads/config, GET /api/admin/ads/analytics, POST /api/admin/ads/toggle, GET /api/admin/ads/top-performing. All need testing. Use owner login (owner@makstar.com / Owner@123) for admin endpoints. For ad tracking, POST ad events with body: {ad_type: 'banner', event_type: 'impression', screen: 'home'}."
+    - agent: "testing"
+      message: "Phase 5 Ads System testing completed successfully! All 5 new endpoints tested and working perfectly: 1) POST /api/ads/track-event - Successfully tracked 3 different ad events (banner impression, interstitial click, reel_card close) with proper event storage and video stats updates. 2) GET /api/ads/config - Returns correct ad configuration with AdMob unit IDs, CPM/CPC rates, and ads_enabled status. 3) GET /api/admin/ads/analytics - Comprehensive analytics with summary, revenue breakdown (30% platform, 70% creator), ad type/screen breakdowns, and daily data. 4) POST /api/admin/ads/toggle - Successfully tested enable/disable functionality with config verification. 5) GET /api/admin/ads/top-performing - Returns top videos by ad revenue with correct CTR calculations. All admin endpoints properly authenticated with JWT. Revenue calculations accurate (₹100/1000 impressions, ₹5/click). Ads system fully operational!"
