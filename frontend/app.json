@@ -1,0 +1,66 @@
+{
+  "expo": {
+    "name": "Makstar",
+    "slug": "makstar",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#000000",
+    "splash": {
+      "image": "./assets/splash.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#000000"
+    },
+    "assetBundlePatterns": [
+      "**/*"
+    ],
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.makstar.app",
+      "infoPlist": {
+        "NSCameraUsageDescription": "Upload videos and photos to Makstar",
+        "NSMicrophoneUsageDescription": "Record videos with audio",
+        "NSPhotoLibraryUsageDescription": "Choose videos and photos to share"
+      }
+    },
+    "android": {
+      "package": "com.makstar.app",
+      "permissions": [
+        "CAMERA",
+        "RECORD_AUDIO",
+        "READ_EXTERNAL_STORAGE",
+        "WRITE_EXTERNAL_STORAGE",
+        "READ_MEDIA_IMAGES",
+        "READ_MEDIA_VIDEO"
+      ],
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#000000"
+      }
+    },
+    "web": {
+      "favicon": "./assets/favicon.png",
+      "bundler": "metro"
+    },
+    "plugins": [
+      "expo-router"
+    ],
+    "experiments": {
+      "typedRoutes": true
+    },
+    "scheme": "makstar",
+    "extra": {
+      "firebaseApiKey": "AIzaSyDx2dN4PNXpdBqhGyZfR1YwkGPAyYcquBM",
+      "firebaseAuthDomain": "makstar-ffb0e.firebaseapp.com",
+      "firebaseProjectId": "makstar-ffb0e",
+      "firebaseStorageBucket": "makstar-ffb0e.firebasestorage.app",
+      "firebaseMessagingSenderId": "206510266915",
+      "firebaseAppId": "1:206510266915:web:a66c3609a5c8b5637c6f96",
+      "firebaseMeasurementId": "G-BF0H16QZKS",
+      "eas": {
+        "projectId": "makstar-project"
+      }
+    }
+  }
+}
